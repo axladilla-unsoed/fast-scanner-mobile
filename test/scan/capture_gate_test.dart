@@ -143,9 +143,81 @@ void main() {
     expect(f.feed(2, noQuad: true).last.hint, GateHint.noEdge);
   });
 
-  test('sharpness01 puts threshold at 0.7 and clamps to 1', () {
+  test('sharpness01 puts threshold at 0.7, peak is above the line, clamps 0..1', () {
     expect(f.feed(1, sharp: 100).last.sharpness01, closeTo(0.7, 1e-9));
-    expect(f.feed(1, sharp: 1000).last.sharpness01, 1.0);
+    final atPeak = f.feed(1, sharp: 1000).last.sharpness01;
+    expect(atPeak, greaterThan(0.7));
+    expect(atPeak, lessThanOrEqualTo(1.0));
+    expect(f.feed(1, sharp: 500).last.sharpness01, lessThan(0.7)); // < 85% puncak
     expect(f.feed(1, sharp: 0).last.sharpness01, 0.0);
+  });
+
+  group('adaptive sharpness (v2)', () {
+    late CaptureGate g;
+    late Feeder ff;
+    setUp(() {
+      g = CaptureGate(sharpThreshold: 600, relative: 0.85, peakWindow: const Duration(seconds: 3));
+      ff = Feeder(g);
+    });
+
+    test('sparse page with low but stable score still fires', () {
+      expect(fires(ff.feed(8, sharp: 700)), 1);
+    });
+
+    test('below floor never fires even if stable', () {
+      expect(fires(ff.feed(40, sharp: 550)), 0);
+    });
+
+    test('score well under recent peak (focus drifted) does not fire', () {
+      g.setMode(CaptureMode.manual); // manual: tidak auto-fire, uji ready saja
+      ff.feed(3, sharp: 1600, motion: 0.9); // puncak saat bergerak
+      final s = ff.feed(8, sharp: 900); // diam tapi jauh di bawah 85% puncak
+      expect(s.any((e) => e.focus), isFalse);
+    });
+
+    test('peak expires after the window so a new page can focus', () {
+      g.setMode(CaptureMode.manual);
+      ff.feed(3, sharp: 1600, motion: 0.9);
+      final s = ff.feed(40, sharp: 900); // > 3 dtk kemudian puncak lama terlupa
+      expect(s.last.focus, isTrue);
+    });
+  });
+
+  group('manual mode (v2)', () {
+    test('never fires by itself even when everything is ready', () {
+      gate.setMode(CaptureMode.manual);
+      final s = f.feed(30);
+      expect(s.last.ready, isTrue);
+      expect(fires(s), 0);
+    });
+
+    test('does not require a document edge', () {
+      gate.setMode(CaptureMode.manual);
+      gate.requestManual();
+      final s = f.feed(10, noQuad: true);
+      expect(fires(s), 1);
+      expect(s.firstWhere((e) => e.fire).edge, isFalse);
+    });
+
+    test('shutter request waits for sharp, also in manual', () {
+      gate.setMode(CaptureMode.manual);
+      gate.requestManual();
+      expect(fires(f.feed(20, sharp: 50, noQuad: true)), 0);
+      expect(fires(f.feed(10, noQuad: true)), 1);
+    });
+
+    test('second shutter press on the same still page fires again', () {
+      gate.setMode(CaptureMode.manual);
+      gate.requestManual();
+      expect(fires(f.feed(10, noQuad: true)), 1);
+      gate.requestManual();
+      expect(fires(f.feed(3, noQuad: true)), 1);
+    });
+
+    test('no searching/noEdge hint in manual', () {
+      gate.setMode(CaptureMode.manual);
+      final s = f.feed(60, sharp: 50, noQuad: true);
+      expect(s.map((e) => e.hint).toSet().intersection({GateHint.searching, GateHint.noEdge}), isEmpty);
+    });
   });
 }

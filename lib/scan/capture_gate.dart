@@ -40,14 +40,23 @@ class GateState {
   final bool fire;
 }
 
-/// Aturan jepret: hanya jika Tepi ✓, Fokus ✓, Diam ✓ dan ketajaman ≥ ambang.
+enum CaptureMode { auto, manual }
+
+/// Aturan jepret: hanya jika (Tepi ✓ — mode Otomatis saja), Fokus ✓, Diam ✓.
 ///
 /// "Fokus" adalah proksi (plugin kamera tidak memberi status autofocus):
-/// ketajaman ≥ ambang selama [focusFrames] frame berturut dan tidak naik
-/// lebih dari 10% dari frame sebelumnya (fokus sudah konvergen).
+/// selama [focusFrames] frame berturut skor ketajaman ≥ ambang efektif dan
+/// tidak naik > 10% dari frame sebelumnya (fokus sudah konvergen).
+/// Ambang efektif = max([sharpThreshold], [relative] × skor tertinggi dalam
+/// [peakWindow] terakhir) — adaptif terhadap halaman bertulisan banyak/sedikit.
+///
+/// Mode Manual: tepi tidak disyaratkan dan tidak pernah jepret sendiri;
+/// hanya [requestManual] (shutter), tetap menunggu tajam.
 class CaptureGate {
   CaptureGate({
-    this.sharpThreshold = 120,
+    this.sharpThreshold = 600,
+    this.relative = 0.85,
+    this.peakWindow = const Duration(seconds: 3),
     this.motionThreshold = 0.35,
     this.stillFrames = 5,
     this.focusFrames = 3,
@@ -57,6 +66,8 @@ class CaptureGate {
   });
 
   final double sharpThreshold;
+  final double relative;
+  final Duration peakWindow;
   final double motionThreshold;
   final int stillFrames;
   final int focusFrames;
@@ -64,7 +75,8 @@ class CaptureGate {
   final Duration noEdgeAfter;
   final double rearmShift;
 
-  bool _auto = true;
+  CaptureMode _mode = CaptureMode.auto;
+  bool _autoFire = true;
   bool _manual = false;
   bool _armed = true;
   Quad? _capturedQuad;
@@ -72,11 +84,23 @@ class CaptureGate {
   int _stillCount = 0;
   int _focusCount = 0;
   double? _prevSharp;
+  final _recent = <(Duration, double)>[];
   Duration? _edgeSince;
   Duration? _noEdgeSince;
+  Duration? _unsharpSince;
 
-  void setAuto(bool on) => _auto = on;
-  bool get auto => _auto;
+  CaptureMode get mode => _mode;
+  void setMode(CaptureMode m) {
+    _mode = m;
+    _manual = false;
+    _armed = true;
+    _capturedQuad = null;
+    _unsharpSince = null;
+  }
+
+  /// Jepret sendiri di mode Otomatis (default true).
+  void setAuto(bool on) => _autoFire = on;
+  bool get auto => _mode == CaptureMode.auto && _autoFire;
 
   /// Shutter ditekan: jepret begitu syarat terpenuhi (tidak pernah buram).
   void requestManual() => _manual = true;
@@ -86,10 +110,21 @@ class CaptureGate {
   void didCapture() {
     _edgeSince = null;
     _noEdgeSince = null;
+    _unsharpSince = null;
+  }
+
+  double _threshold(FrameReading r) {
+    _recent
+      ..add((r.t, r.sharpness))
+      ..removeWhere((e) => r.t - e.$1 > peakWindow);
+    final peak = _recent.map((e) => e.$2).reduce((a, b) => a > b ? a : b);
+    return peak * relative > sharpThreshold ? peak * relative : sharpThreshold;
   }
 
   GateState update(FrameReading r) {
+    final manualMode = _mode == CaptureMode.manual;
     final edge = r.quad != null;
+    final thr = _threshold(r);
 
     // Diam
     if (r.motion < motionThreshold) {
@@ -102,7 +137,7 @@ class CaptureGate {
     // Fokus (plateau ketajaman)
     final prev = _prevSharp;
     final plateau = prev == null || prev <= 0 || r.sharpness <= prev * 1.10;
-    if (r.sharpness >= sharpThreshold && plateau) {
+    if (r.sharpness >= thr && plateau) {
       _focusCount++;
     } else {
       _focusCount = 0;
@@ -110,7 +145,7 @@ class CaptureGate {
     _prevSharp = r.sharpness;
     final focus = _focusCount >= focusFrames;
 
-    // Re-arm setelah jepret: gerakan, quad hilang, atau quad bergeser > rearmShift.
+    // Re-arm (mode Otomatis) setelah jepret: gerakan, quad hilang, atau quad bergeser > rearmShift.
     if (!_armed) {
       final moved = r.motion >= motionThreshold;
       final cq = _capturedQuad;
@@ -129,18 +164,29 @@ class CaptureGate {
       _edgeSince = null;
       _noEdgeSince ??= r.t;
     }
+    _unsharpSince ??= r.t;
 
-    final ready = edge && focus && still;
-    final fire = ready && _armed && (_auto || _manual);
+    final ready = (manualMode || edge) && focus && still;
+    final fire = manualMode ? (ready && _manual) : (ready && _armed && (_autoFire || _manual));
     if (fire) {
-      _armed = false;
+      _armed = manualMode;
       _manual = false;
       _capturedQuad = r.quad;
       _edgeSince = r.t;
     }
 
     GateHint hint;
-    if (!edge) {
+    if (manualMode) {
+      if (ready) {
+        hint = GateHint.ready;
+      } else if (r.motion >= motionThreshold) {
+        hint = GateHint.shaky;
+      } else if ((r.t - _unsharpSince!) >= lowLightAfter) {
+        hint = GateHint.lowLight;
+      } else {
+        hint = GateHint.focusing;
+      }
+    } else if (!edge) {
       hint = (r.t - _noEdgeSince!) >= noEdgeAfter ? GateHint.noEdge : GateHint.searching;
     } else if (ready) {
       hint = (_armed || fire) ? GateHint.ready : GateHint.nextPage;
@@ -153,14 +199,17 @@ class CaptureGate {
     } else {
       hint = GateHint.focusing;
     }
-    if (ready) _edgeSince = r.t; // lowLight hanya dihitung selama belum tajam
+    if (ready) {
+      _edgeSince = r.t; // lowLight hanya dihitung selama belum tajam
+      _unsharpSince = r.t;
+    }
 
     return GateState(
       edge: edge,
       focus: focus,
       still: still,
       ready: ready,
-      sharpness01: clamp01(r.sharpness / (sharpThreshold / 0.7)),
+      sharpness01: clamp01(r.sharpness / (thr / 0.7)),
       hint: hint,
       fire: fire,
     );
