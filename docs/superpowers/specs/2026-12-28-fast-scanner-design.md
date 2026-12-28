@@ -69,7 +69,14 @@ PDF jadi dalam hitungan detik, untuk pemakaian pribadi.
 4. **Organisasi:** tersimpan di app + tombol Share. Halaman bisa **diubah
    urutannya** (drag) dan **dirotasi** per halaman.
 5. **Platform:** Android saja (iOS tidak dijaga).
-6. Dokumen ini disetujui sebagai baseline. Sebelum build: **prototype HTML
+6. **Auto-capture hanya saat tajam:** jepret otomatis hanya jika keempat syarat
+   terpenuhi: tepi dokumen terkunci, autofocus kamera terkunci, HP diam
+   (beberapa frame stabil), dan skor ketajaman (varian Laplacian di area
+   dokumen) melewati ambang. Shutter manual juga menunggu tajam; foto buram
+   tidak pernah disimpan. UI menampilkan ✓Tepi ✓Fokus ✓Diam + meter ketajaman.
+7. **Tema:** cerah (latar terang, aksen biru #1677ff, hijau = siap/tajam,
+   kuning = sedang fokus).
+8. Dokumen ini disetujui sebagai baseline. Sebelum build: **prototype HTML
    UI & flow** ditinjau pemilik dulu.
 
 ## Yang diserahkan ke builder
