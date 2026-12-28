@@ -191,6 +191,19 @@
   #done .acts .btn{flex:1}
 
   .sw-on .topbar{padding-top:40px}
+  .modeseg{display:flex;background:rgba(255,255,255,.92);border-radius:999px;padding:3px;gap:2px}
+  .modeseg button{border:0;background:transparent;color:var(--muted);padding:7px 13px;border-radius:999px;font-size:13px;font-weight:700;cursor:pointer}
+  .modeseg button.on{background:var(--accent);color:#fff}
+  /* mode manual: folio dekat, tepi tidak terlihat semua */
+  .vf-paper.folio{width:96%;top:50%}
+  .vf-paper.folio::after,.paper.folio::after{content:'';position:absolute;top:0;bottom:0;right:-1px;width:16%;
+    background:linear-gradient(90deg,rgba(0,0,0,0) 0%,rgba(0,0,0,.5) 50%,#d9d4c7 51%,#ebe7dc 100%)}
+  .guide{position:absolute;left:8%;right:8%;top:14%;bottom:6%;border:2px dashed rgba(255,255,255,.75);border-radius:10px;
+    display:none;pointer-events:none}
+  .manual .guide{display:block}
+  .manual .quad{display:none}
+  .meter .chk span.na{display:none}
+  .crop-hint{font-size:13px;color:var(--muted);text-align:center;padding:0 16px 6px}
   .sw-on .cam-top{top:30px}
   .sw-on .hint{top:84px} .sw-on .meter{top:126px}
   .stopwatch{white-space:nowrap;position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:4;background:var(--text);color:#fff;
@@ -216,10 +229,11 @@
     <div class="viewfinder" id="vf">
       <div class="cam-top">
         <button class="pill" id="camClose">✕ Batal</button>
-        <button class="pill on" id="autoBtn">Auto-capture ON</button>
+        <div class="modeseg" id="modeSeg"><button data-m="auto" class="on">Otomatis</button><button data-m="manual">Manual</button></div>
       </div>
       <div class="vf-paper" id="vfPaper"></div>
       <div class="quad" id="quad"><i></i><i></i><i></i><i></i></div>
+      <div class="guide" id="guide"></div>
       <div class="hint" id="hint">Mencari tepi dokumen…</div>
       <div class="meter" id="meter">
         <div class="chk"><span id="cEdge">○ Tepi</span><span id="cFocus">○ Fokus</span><span id="cStill">○ Diam</span></div>
@@ -237,7 +251,8 @@
 
   <!-- 3. CROP -->
   <section class="screen" id="crop">
-    <div class="topbar"><button class="iconbtn" id="cropBack">←</button><h2>Sesuaikan tepi</h2></div>
+    <div class="topbar"><button class="iconbtn" id="cropBack">←</button><h2 id="cropTitle">Sesuaikan tepi</h2></div>
+    <div class="crop-hint" id="cropHint"></div>
     <div class="crop-stage">
       <div class="crop-wrap" id="cropWrap">
         <div class="paper" id="cropPaper"></div>
@@ -314,14 +329,15 @@
   <ol id="flowList">
     <li data-s="home">Daftar dokumen → tombol <b>Scan</b></li>
     <li data-s="camera">Kamera: garis <b style="color:#f59e0b">kuning</b> = tepi ketemu, sedang fokus. Berubah <b style="color:#12b76a">hijau</b> hanya jika ✓Tepi ✓Fokus ✓Diam dan ketajaman melewati garis ambang → baru dijepret. Shutter manual pun menunggu tajam (tidak pernah menyimpan foto buram).</li>
-    <li data-s="crop">(Opsional) Sesuaikan tepi: tap halaman di tumpukan kiri bawah, seret 4 titik sudut.</li>
+    <li data-s="camera"><b>Mode Manual</b> (folio / halaman bersambung): dekatkan kamera ke satu halaman, tepi tidak perlu terlihat semua. Tekan shutter → tetap menunggu ✓Fokus ✓Diam → layar <b>Atur tepi</b> langsung terbuka.</li>
+    <li data-s="crop">Atur tepi: seret 4 titik (di folio: titik di sisi lipatan) → <b>Simpan tepi</b> → kembali ke kamera untuk halaman berikutnya. Di mode Otomatis langkah ini opsional (tap tumpukan kiri bawah).</li>
     <li data-s="review">Halaman: <b>seret kartu</b> untuk ubah urutan, ⟳ rotasi 90°, 🗑 hapus, + tambah halaman. Pilih filter.</li>
     <li data-s="done">Simpan: PDF/JPG, A4/F4, nama file otomatis → Bagikan.</li>
   </ol>
   <h2>Yang perlu Anda nilai</h2>
   <ol>
     <li>Apakah urutan layar sudah paling cepat?</li>
-    <li>Auto-capture default ON atau OFF?</li>
+    <li>Mode Manual: apakah alurnya pas untuk folio Anda?</li>
     <li>Filter default "Dokumen" cocok?</li>
     <li>Ada tombol/fitur yang kurang atau berlebih?</li>
   </ol>
@@ -348,7 +364,7 @@ let pages = [];            // {id, v, rot}
 let filter = 'f-doc';
 let fmt = 'pdf', size = 'A4';
 let nextId = 1, vfVariant = 0;
-let t0 = null, tick = null, autoOn = true, autoTimer = null, lockTimer = null;
+let t0 = null, tick = null, autoOn = true, autoTimer = null, lockTimer = null, mode = 'auto';
 let cropIdx = 0;
 
 /* ---------- navigasi ---------- */
@@ -379,6 +395,7 @@ $('#startScan').onclick = ()=>{ pages=[]; t0=null; stopwatch(false); updateStack
 /* ---------- kamera ---------- */
 function setVfPaper(){
   $('#vfPaper').innerHTML = '<div class="paper">'+paperHTML(vfVariant)+'</div>';
+  $('#vfPaper').classList.toggle('folio', mode==='manual');
   const rz = (Math.random()*10-5).toFixed(1), rx = (8+Math.random()*10).toFixed(1);
   const tf = `translate(-50%,-50%) perspective(700px) rotateX(${rx}deg) rotateZ(${rz}deg)`;
   $('#vfPaper').style.transform = tf; $('#quad').style.transform = tf;
@@ -392,14 +409,18 @@ function hint(t,cls){ const h=$('#hint'); h.textContent=t; h.className='hint '+(
 function startDetect(){
   stopDetect(); setVfPaper();
   phase='search'; sharp=0; still=false;
-  $('#quad').className='quad'; $('#vfPaper').className='vf-paper blur';
+  const manual = mode==='manual';
+  $('#quad').className='quad'; $('#vfPaper').className='vf-paper blur'+(manual?' folio':'');
+  $('#camera').classList.toggle('manual',manual);
   $('#meter').classList.add('show'); setChk('#cEdge',0,'Tepi'); setChk('#cFocus',0,'Fokus'); setChk('#cStill',0,'Diam');
-  hint(pending?'Menunggu tajam untuk jepret…':'Mencari tepi dokumen…','wait');
+  $('#cEdge').classList.toggle('na',manual);
+  if(manual){ phase='focus'; }
+  hint(pending?'Menunggu tajam untuk jepret…':(manual?'Dekatkan ke halaman · tekan shutter':'Mencari tepi dokumen…'),'wait');
   const shaky = Math.random()<0.35;          // simulasi: kadang tangan goyang
   let t=0;
   loop=setInterval(()=>{
     t+=100;
-    if(t===700){ phase='focus'; $('#quad').classList.add('lock'); setChk('#cEdge',1,'Tepi'); hint('Memfokuskan…','wait'); }
+    if(t===700 && !manual){ phase='focus'; $('#quad').classList.add('lock'); setChk('#cEdge',1,'Tepi'); hint('Memfokuskan…','wait'); }
     if(phase==='focus'||phase==='steady'){
       if(shaky && t>1100 && t<2000){ still=false; sharp=Math.max(25,sharp-12); $('#vfPaper').classList.add('shake','blur'); hint('Goyang — tahan HP diam','wait'); }
       else { sharp=Math.min(100,sharp+9); if(t>1000){ still=true; $('#vfPaper').classList.remove('shake'); } }
@@ -409,8 +430,9 @@ function startDetect(){
     const f=$('#sharpFill'); f.style.width=(phase==='search'?0:sharp)+'%'; f.classList.toggle('good',sharp>=SHARP_THR);
     const ready = phase!=='search' && still && sharp>=SHARP_THR;
     $('#quad').classList.toggle('sharp',ready);
-    if(ready && phase!=='steady'){ phase='steady'; hint(autoOn||pending?'Tajam ✓ — menjepret…':'Tajam ✓ — tekan shutter','ok');
-      if(autoOn||pending) setTimeout(()=>{ if(phase==='steady') capture(true); },450); }
+    const autoShoot = !manual && autoOn;
+    if(ready && phase!=='steady'){ phase='steady'; hint(autoShoot||pending?'Tajam ✓ — menjepret…':'Tajam ✓ — tekan shutter','ok');
+      if(autoShoot||pending) setTimeout(()=>{ if(phase==='steady') capture(true); },450); }
     if(!ready && phase==='steady'){ phase='focus'; }
   },100);
 }
@@ -421,10 +443,15 @@ function capture(fromReady){
   pending=false; stopDetect(); phase='idle';
   if(!t0){ t0 = performance.now(); stopwatch(true); }
   const f=$('#flash'); f.classList.add('go'); requestAnimationFrame(()=>requestAnimationFrame(()=>f.classList.remove('go')));
-  pages.push({id:nextId++, v:vfVariant, rot:0});
+  pages.push({id:nextId++, v:vfVariant, rot:0, folio: mode==='manual'});
   updateStack();
-  toastMsg(`Halaman ${pages.length} · tajam ${sharp}% · sudah di-crop otomatis`);
   vfVariant = (vfVariant+1)%VARIANTS;
+  if(mode==='manual'){
+    // manual: langsung atur tepi, lalu kembali ke kamera
+    setTimeout(()=>{ prevBeforeCrop='camera'; openCrop(pages.length-1, true); }, 300);
+    return;
+  }
+  toastMsg(`Halaman ${pages.length} · tajam ${sharp}% · sudah di-crop otomatis`);
   setTimeout(startDetect, 500);
 }
 function updateStack(){
@@ -438,9 +465,11 @@ $('#shutter').onclick = ()=>capture(false);
 $('#camDone').onclick = ()=>show('review');
 $('#stack').onclick = ()=>{ prevBeforeCrop='camera'; openCrop(pages.length-1); };
 $('#camClose').onclick = ()=>{ stopwatch(false); show(pages.length? 'review':'home'); };
-$('#autoBtn').onclick = ()=>{
-  autoOn=!autoOn; $('#autoBtn').classList.toggle('on',autoOn);
-  $('#autoBtn').textContent = 'Auto-capture '+(autoOn?'ON':'OFF'); pending=false; startDetect();
+$('#modeSeg').onclick = e=>{
+  const b=e.target.closest('button'); if(!b) return;
+  mode=b.dataset.m; $$('#modeSeg button').forEach(x=>x.classList.toggle('on',x===b));
+  pending=false; toastMsg(mode==='manual'?'Mode Manual · tekan shutter, lalu atur tepi':'Mode Otomatis · jepret sendiri saat tajam');
+  startDetect();
 };
 function toastMsg(m){ const t=$('#toast'); t.textContent=m; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),1600); }
 
@@ -452,12 +481,21 @@ function stopwatch(on){
 
 /* ---------- crop ---------- */
 let pts=[];
-function openCrop(i){
-  cropIdx=i; $('#cropPaper').innerHTML=paperHTML(pages[i].v);
-  $('#cropWrap').className='crop-wrap '+filter; show('crop'); resetPts();
+let cropFresh=false;
+function openCrop(i, fresh){
+  cropIdx=i; cropFresh=!!fresh; const folio=!!pages[i].folio;
+  $('#cropPaper').innerHTML=paperHTML(pages[i].v);
+  $('#cropPaper').classList.toggle('folio',folio);
+  $('#cropWrap').className='crop-wrap '+filter;
+  $('#cropTitle').textContent = fresh ? `Atur tepi halaman ${i+1}` : 'Sesuaikan tepi';
+  $('#cropHint').textContent = folio ? 'Geser titik di sisi lipatan ke batas halaman' : '';
+  $('#cropOk').textContent = fresh ? 'Simpan · lanjut' : 'Simpan tepi';
+  show('crop'); resetPts();
 }
 function resetPts(){ const w=$('#cropSvg').getBoundingClientRect(); const m=14;
-  pts=[[m,m],[w.width-m,m],[w.width-m,w.height-m],[m,w.height-m]]; drawCrop(); }
+  // folio: tebakan awal — sisi lipatan belum diketahui, kotak sedikit di dalam pinggir foto
+  const folio = pages[cropIdx]?.folio, mx = folio ? w.width*0.06 : m, my = folio ? w.height*0.05 : m;
+  pts=[[mx,my],[w.width-mx,my],[w.width-mx,w.height-my],[mx,w.height-my]]; drawCrop(); }
 function drawCrop(){
   $('#cropSvg').innerHTML = `<polygon points="${pts.map(p=>p.join(',')).join(' ')}"/>`+pts.map((p,i)=>`<circle data-i="${i}" cx="${p[0]}" cy="${p[1]}" r="11"/>`).join('');
 }
@@ -469,7 +507,10 @@ function drawCrop(){
   svg.addEventListener('pointerup',()=>drag=null);
 })();
 $('#cropReset').onclick=resetPts;
-$('#cropOk').onclick=()=>{ toastMsg('Tepi disimpan'); show(prevBeforeCrop||'camera'); };
+$('#cropOk').onclick=()=>{
+  show(prevBeforeCrop||'camera');
+  toastMsg(cropFresh ? `Halaman ${cropIdx+1} tersimpan · siap halaman berikutnya` : 'Tepi disimpan');
+};
 $('#cropBack').onclick=()=>show(prevBeforeCrop||'camera');
 let prevBeforeCrop='camera';
 
