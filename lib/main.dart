@@ -6,13 +6,21 @@ import 'package:path_provider/path_provider.dart';
 
 import 'app.dart';
 import 'scan/camera_pipeline.dart';
+import 'storage/settings_store.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final tmp = await getTemporaryDirectory();
+  final docs = await getApplicationDocumentsDirectory();
   final session = Directory('${tmp.path}/session')..createSync(recursive: true);
+  final store = SettingsStore(docs.path);
+  final settings = await store.load();
   runApp(ProviderScope(
-    overrides: [sessionDirProvider.overrideWithValue(session.path)],
+    overrides: [
+      sessionDirProvider.overrideWithValue(session.path),
+      settingsStoreProvider.overrideWithValue(store),
+      initialSettingsProvider.overrideWithValue(settings),
+    ],
     child: const FastScanApp(),
   ));
 }
