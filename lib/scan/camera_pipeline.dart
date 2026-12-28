@@ -41,7 +41,7 @@ class CameraFrameSource implements FrameSource {
     final cams = await availableCameras();
     final back = cams.firstWhere((c) => c.lensDirection == CameraLensDirection.back, orElse: () => cams.first);
     _sensor = back.sensorOrientation;
-    final c = CameraController(back, ResolutionPreset.veryHigh,
+    final c = CameraController(back, ResolutionPreset.max,
         enableAudio: false, imageFormatGroup: ImageFormatGroup.yuv420);
     _c = c;
     await c.initialize();

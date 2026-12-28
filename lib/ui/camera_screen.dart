@@ -24,6 +24,7 @@ const _calibrate = bool.fromEnvironment('CALIBRATE');
 
 class _CameraScreenState extends ConsumerState<CameraScreen> {
   FrameReading? _last;
+  int _n = 0;
   late final FrameSource _src;
   late final CaptureGate _gate;
   StreamSubscription<FrameReading>? _sub;
@@ -66,6 +67,11 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
       _quad = r.quad;
       _last = r;
     });
+    if (_calibrate && (++_n % 5 == 0)) {
+      // ignore: avoid_print
+      print('FASTSCAN_CAL S=${r.sharpness.toStringAsFixed(0)} M=${r.motion.toStringAsFixed(2)} '
+          'Q=${r.quad != null} edge=${s.edge} focus=${s.focus} still=${s.still} fire=${s.fire}');
+    }
     if (s.fire) _capture();
   }
 

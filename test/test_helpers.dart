@@ -43,3 +43,23 @@ cv.Mat syntheticDoc({
 }
 
 cv.Mat gray(cv.Mat bgr) => cv.cvtColor(bgr, cv.COLOR_BGR2GRAY);
+
+/// Seperti foto asli: kertas sintetis + bayangan dari kiri (kecerahan 55%→100%)
+/// + noise sensor (σ ≈ [noise]).
+cv.Mat realisticDoc({int w = 1280, int h = 960, double noise = 8, int seed = 1}) {
+  final m = syntheticDoc(w: w, h: h);
+  final d = m.data;
+  final rnd = math.Random(seed);
+  double gauss() => math.sqrt(-2 * math.log(rnd.nextDouble() + 1e-12)) * math.cos(2 * math.pi * rnd.nextDouble());
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      final shade = 0.55 + 0.45 * x / (w - 1);
+      final n = gauss() * noise;
+      for (var c = 0; c < 3; c++) {
+        final i = (y * w + x) * 3 + c;
+        d[i] = (d[i] * shade + n).round().clamp(0, 255);
+      }
+    }
+  }
+  return m;
+}

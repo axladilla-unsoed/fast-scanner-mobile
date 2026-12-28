@@ -6,8 +6,11 @@ import '../domain/quad.dart';
 import '../domain/scan_page.dart';
 import 'frame_analyzer.dart';
 
-const int kLongEdge = 1754; // ≈ A4 150 DPI
+const int kLongEdge = 2200; // ≈ A4 190 DPI — cukup untuk tulisan tangan
 const int kJpegQuality = 72;
+
+/// Bagian tiap sisi yang dibuang setelah diluruskan.
+const double kInset = 0.012;
 
 int _seq = 0;
 
@@ -23,7 +26,7 @@ Future<String> processCapture({
 }) async {
   final src = cv.imread(rawPath); // IMREAD_COLOR menerapkan orientasi EXIF
   final q = quad ?? _detectOnPhoto(src);
-  var page = q == null ? src : _warp(src, q);
+  var page = q == null ? src : _inset(_warp(src, q), kInset);
 
   final longEdge = math.max(page.cols, page.rows);
   if (longEdge > kLongEdge) {
@@ -65,8 +68,24 @@ cv.Mat _warp(cv.Mat src, Quad q) {
   return cv.warpPerspective(src, m, (w, h));
 }
 
-/// Teks tegas, tapi foto/stempel tidak hilang: 70% threshold + 30% gray.
+/// Buang [frac] tiap sisi: sisa latar/bayangan di tepi kertas tidak ikut.
+cv.Mat _inset(cv.Mat m, double frac) {
+  final dx = (m.cols * frac).round(), dy = (m.rows * frac).round();
+  if (m.cols - 2 * dx < 16 || m.rows - 2 * dy < 16) return m;
+  return m.region(cv.Rect(dx, dy, m.cols - 2 * dx, m.rows - 2 * dy)).clone();
+}
+
+/// Normalisasi latar: perkiraan terang kertas (dilate → median, teks hilang)
+/// lalu gray ÷ latar → bayangan & gradasi cahaya hilang, kertas putih rata.
+/// Lalu tarik kontras: ≤ [_lo] hitam, ≥ [_hi] putih (noise kertas ikut putih).
+/// Tanpa threshold biner → tidak ada bintik, goresan tidak patah.
+const double _lo = 90, _hi = 225;
 cv.Mat _documentFilter(cv.Mat gray) {
-  final th = cv.adaptiveThreshold(gray, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY, 31, 15);
-  return cv.addWeighted(th, 0.7, gray, 0.3, 0);
+  var k = (math.max(gray.cols, gray.rows) / 40).round();
+  k = math.max(15, k | 1);
+  final bg = cv.medianBlur(cv.dilate(gray, cv.getStructuringElement(cv.MORPH_RECT, (k, k))), 21);
+  final norm = cv.divide(gray, bg, scale: 255);
+  const alpha = 255 / (_hi - _lo);
+  // convertTo memotong (saturate) ke 0..255; convertScaleAbs justru memantulkan nilai negatif.
+  return norm.convertTo(cv.MatType.CV_8UC1, alpha: alpha, beta: -_lo * alpha);
 }
