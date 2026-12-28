@@ -104,5 +104,8 @@ hooks:
       include_modules: # core selalu ikut
         - imgproc
         - imgcodecs
+        - features2d # Mode Presisi: SIFT
+        - calib3d # Mode Presisi: findHomography
+        - flann
       macos:
         generator: Ninja
