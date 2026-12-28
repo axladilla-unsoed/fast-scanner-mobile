@@ -111,3 +111,33 @@ Disetujui pemilik lewat prototype (`prototype/index.html`, commit 30d0e79, 45fc7
    tajam = skor ≥ 600 DAN ≥ 85% skor tertinggi 3 detik terakhir (adaptif terhadap banyak/sedikit tulisan).
 4. **Jepret beruntun**: tiap jepretan mengambil 3 foto berurutan, yang paling tajam disimpan.
 5. Ditunda: mode panorama/stitching → spike terpisah bila hasil v2 masih kurang jelas.
+
+## Tambahan v3: Mode Presisi (eksperimen) — 2026-12-28
+
+Dasar: spike `spike/stitching` (commit 986fd16, `spikes/stitching/HASIL.md`): 3 potongan → ±406 DPI
+(scan biasa ±257), sambungan tanpa goresan ganda. Prototype disetujui pemilik: 082688b, 47d2142, cd7c517.
+
+1. **Mode ketiga** di segmen kamera: `Otomatis | Manual | Presisi [EKSP]`; diingat seperti mode lain.
+   Label EKSP tetap sampai pemilik menyatakan stabil.
+2. **Layar kamera landscape** selama Presisi aktif (orientasi dikunci); layar lain (Atur tepi, Halaman,
+   Simpan) tetap tegak. Keluar dari kamera / ganti mode → orientasi tegak dipulihkan.
+3. Pertama kali memilih Presisi: lembar penjelasan (2–4 potongan dari dekat, tumpang tindih ±⅓, ±3× lebih
+   lambat, bisa gagal → diminta ulang). Tombol "Mengerti"; tidak muncul lagi (diingat).
+4. **Potongan**: shutter seperti mode Manual (tepi tidak disyaratkan, tidak jepret sendiri, menunggu
+   ✓Fokus ✓Diam, jepret beruntun 3 → tertajam). Bilah "Potongan ▣▢▢". Setelah potongan pertama, sepertiga
+   bawah potongan sebelumnya tampil samar (±35%) di sepertiga atas pratinjau sebagai panduan tumpang tindih.
+   Tombol kanan menjadi **Jahit (n)**, aktif bila n ≥ 2; potongan ke-4 langsung dijahit.
+5. **Jahit** (on-device, isolate, foto mentah berwarna — difilter sekali setelah jadi):
+   SIFT pada salinan sisi 1600 px → rasio Lowe 0.75 → homografi USAC_MAGSAC (3 px) antar potongan berurutan,
+   dirantai ke potongan tengah. Komposisi tanpa campur: urut atas→bawah, sambungan = jalur biaya minimum
+   (hindari tinta + selisih) di daerah tumpang tindih; nada potongan disamakan (linear persentil 5/50/95).
+   Kanvas dibatasi sisi panjang 5200 px.
+6. **Tolak, jangan diam-diam simpan**: sambungan gagal bila inlier < 100, atau skala di luar 0.6–1.6, atau
+   sudut potongan hasil transformasi tidak cembung. Layar: "Sambungan kurang yakin — Potongan a–b: hanya N
+   titik cocok (butuh ≥100)" + [Ulangi potongan terakhir] [Batalkan halaman].
+7. Berhasil → halaman ditambahkan (rawPath = hasil jahitan) → layar "Atur tepi halaman N" (catatan
+   "🧪 Hasil jahitan") → kembali ke kamera landscape untuk halaman berikutnya.
+8. Potongan yang belum dijahit dibuang (file dihapus) bila mode diganti atau Selesai/Batal ditekan; toast
+   memberi tahu.
+9. Ekspor tetap maks. 300 DPI: Presisi memastikan 300 DPI dengan detail asli (bukan 257 diperbesar).
+10. Biaya: APK +2,6 MB (modul features2d, calib3d, flann; diukur). Target waktu jahit di HP ≤ 10 dtk / 3 potong.
