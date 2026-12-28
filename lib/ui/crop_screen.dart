@@ -26,8 +26,12 @@ final photoInfoProvider = FutureProvider.autoDispose.family<PhotoInfo, String>((
 
 /// Mengatur 4 sudut tepi dokumen secara manual di atas foto mentah.
 class CropScreen extends ConsumerStatefulWidget {
-  const CropScreen({super.key, required this.pageId});
+  const CropScreen({super.key, required this.pageId, this.fresh = false});
   final String pageId;
+
+  /// true = baru dijepret di mode Manual: judul "Atur tepi halaman N",
+  /// sudut awal kotak di dalam pinggir foto bila tepi tidak terdeteksi.
+  final bool fresh;
 
   @override
   ConsumerState<CropScreen> createState() => _CropScreenState();
@@ -41,7 +45,8 @@ class _CropScreenState extends ConsumerState<CropScreen> {
     final q = existing ?? info.detected;
     if (q != null) return List.of(q.pts);
     final w = info.size.width, h = info.size.height;
-    return [Offset.zero, Offset(w, 0), Offset(w, h), Offset(0, h)];
+    final mx = widget.fresh ? w * 0.06 : 0.0, my = widget.fresh ? h * 0.05 : 0.0;
+    return [Offset(mx, my), Offset(w - mx, my), Offset(w - mx, h - my), Offset(mx, h - my)];
   }
 
   Future<void> _save(String rawPath) async {
@@ -67,14 +72,22 @@ class _CropScreenState extends ConsumerState<CropScreen> {
     final page = ref.watch(scanSessionProvider).pages.where((p) => p.id == widget.pageId).firstOrNull;
     if (page == null) return const Scaffold(body: Center(child: Text('Halaman tidak ditemukan')));
     final info = ref.watch(photoInfoProvider(page.rawPath));
+    final pages = ref.watch(scanSessionProvider).pages;
+    final no = pages.indexWhere((p) => p.id == widget.pageId) + 1;
     return Scaffold(
-      appBar: AppBar(title: const Text('Sesuaikan tepi')),
+      appBar: AppBar(title: Text(widget.fresh ? 'Atur tepi halaman $no' : 'Sesuaikan tepi')),
       body: info.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('Foto tidak bisa dibuka: $e')),
         data: (pi) {
           _pts ??= _initial(pi, page.quad);
           return Column(children: [
+            if (widget.fresh)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text('Geser titik di sisi lipatan ke batas halaman',
+                    style: TextStyle(fontSize: 13, color: AppColors.muted)),
+              ),
             Expanded(
               child: Container(
                 color: AppColors.surface2,
@@ -141,7 +154,7 @@ class _CropScreenState extends ConsumerState<CropScreen> {
                   Expanded(
                     child: FilledButton(
                       onPressed: _saving ? null : () => _save(page.rawPath),
-                      child: Text(_saving ? 'Memproses…' : 'Simpan tepi'),
+                      child: Text(_saving ? 'Memproses…' : (widget.fresh ? 'Simpan · lanjut' : 'Simpan tepi')),
                     ),
                   ),
                 ]),

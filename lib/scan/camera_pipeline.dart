@@ -149,6 +149,15 @@ final frameSourceProvider = Provider.autoDispose<FrameSource>((ref) {
   return s;
 });
 
+/// Jumlah foto per jepretan (jepret beruntun); yang tertajam disimpan.
+final burstCountProvider = Provider<int>((_) => 3);
+
+typedef BurstPicker = Future<String> Function(List<String> paths);
+
+Future<String> pickSharpestInIsolate(List<String> paths) => Isolate.run(() => pickSharpest(paths));
+
+final burstPickerProvider = Provider<BurstPicker>((_) => pickSharpestInIsolate);
+
 final captureGateFactoryProvider = Provider<CaptureGate Function()>((_) => CaptureGate.new);
 
 final pageProcessorProvider = Provider<PageProcessor>((_) => processInIsolate);

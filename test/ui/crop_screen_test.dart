@@ -66,4 +66,32 @@ void main() {
     await t.pumpAndSettle();
     expect(calls.single, detected);
   });
+
+  testWidgets('fresh crop without detection starts inset from the photo border', (t) async {
+    calls.clear();
+    c = ProviderContainer(overrides: [
+      photoInfoProvider.overrideWith((ref, path) async => const PhotoInfo(Size(1000, 1400), null)),
+      sessionDirProvider.overrideWithValue('/tmp/fastscan_crop'),
+      pageProcessorProvider.overrideWithValue(
+          ({required String rawPath, required Quad? quad, required PageFilter filter, required String outDir}) async {
+        calls.add(quad);
+        return '/p/new.jpg';
+      }),
+    ]);
+    c.read(scanSessionProvider.notifier)
+        .add(const ScanPage(id: 'a', rawPath: '/r/a.jpg', processedPath: '/p/a.jpg', quad: null));
+    await t.binding.setSurfaceSize(const Size(500, 900));
+    await t.pumpWidget(UncontrolledProviderScope(
+      container: c,
+      child: MaterialApp(theme: buildAppTheme(), home: const CropScreen(pageId: 'a', fresh: true)),
+    ));
+    await t.pumpAndSettle();
+    expect(find.text('Atur tepi halaman 1'), findsOneWidget);
+    await t.tap(find.text('Simpan · lanjut'));
+    await t.pumpAndSettle();
+    final q = calls.single!;
+    expect(q.tl.dx, closeTo(60, 0.5)); // 6% × 1000
+    expect(q.tl.dy, closeTo(70, 0.5)); // 5% × 1400
+    expect(q.br.dx, closeTo(940, 0.5));
+  });
 }

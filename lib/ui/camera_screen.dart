@@ -9,6 +9,8 @@ import '../domain/scan_page.dart';
 import '../domain/scan_session.dart';
 import '../scan/camera_pipeline.dart';
 import '../scan/capture_gate.dart';
+import '../storage/settings_store.dart';
+import 'crop_screen.dart';
 import '../theme/app_theme.dart';
 
 class CameraScreen extends ConsumerStatefulWidget {
@@ -42,7 +44,7 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
   void initState() {
     super.initState();
     _src = ref.read(frameSourceProvider);
-    _gate = ref.read(captureGateFactoryProvider)();
+    _gate = ref.read(captureGateFactoryProvider)()..setMode(ref.read(settingsProvider).mode);
     _start();
     _ticker = Timer.periodic(const Duration(milliseconds: 200), (_) {
       if (mounted && ref.read(scanSessionProvider).firstShotAt != null) setState(() {});
@@ -84,13 +86,23 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
     final session = ref.read(scanSessionProvider.notifier);
     final filter = ref.read(scanSessionProvider).filter;
     final process = ref.read(pageProcessorProvider);
+    final burst = ref.read(burstCountProvider);
+    final pick = ref.read(burstPickerProvider);
+    final manual = _gate.mode == CaptureMode.manual;
     final job = () async {
-      final raw = await _src.takePicture();
+      final shots = <String>[for (var i = 0; i < burst; i++) await _src.takePicture()];
       _gate.didCapture();
+      final raw = shots.length == 1 ? shots.first : await pick(shots);
       Directory(dir).createSync(recursive: true);
       final out = await process(rawPath: raw, quad: null, filter: filter, outDir: dir);
-      session.add(ScanPage(id: '${DateTime.now().microsecondsSinceEpoch}', rawPath: raw, processedPath: out, quad: null));
-      _showToast('Halaman ${ref.read(scanSessionProvider).pages.length} tersimpan · sudah di-crop otomatis');
+      final id = '${DateTime.now().microsecondsSinceEpoch}';
+      session.add(ScanPage(id: id, rawPath: raw, processedPath: out, quad: null));
+      if (manual && mounted) {
+        await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => CropScreen(pageId: id, fresh: true)));
+        _showToast('Halaman ${ref.read(scanSessionProvider).pages.length} tersimpan · siap halaman berikutnya');
+      } else {
+        _showToast('Halaman ${ref.read(scanSessionProvider).pages.length} tersimpan · sudah di-crop otomatis');
+      }
     }();
     _pending.add(job);
     try {
@@ -128,6 +140,7 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
   String _hintText(GateState? s) {
     if (s == null) return 'Menyiapkan kamera…';
     if (_gate.manualPending && !s.ready) return 'Menunggu tajam untuk jepret…';
+    if (_gate.mode == CaptureMode.manual && s.hint == GateHint.focusing) return 'Dekatkan ke halaman · tekan shutter';
     return switch (s.hint) {
       GateHint.searching => 'Mencari tepi dokumen…',
       GateHint.focusing => 'Memfokuskan…',
@@ -167,10 +180,13 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
                     height: _src.uprightSize.height,
                     child: Stack(fit: StackFit.expand, children: [
                       _src.preview(),
-                      CustomPaint(
-                        key: const Key('quad'),
-                        painter: QuadPainter(quad: _quad, color: ok ? AppColors.ok : AppColors.warn),
-                      ),
+                      if (_gate.mode == CaptureMode.auto)
+                        CustomPaint(
+                          key: const Key('quad'),
+                          painter: QuadPainter(quad: _quad, color: ok ? AppColors.ok : AppColors.warn),
+                        )
+                      else
+                        CustomPaint(painter: _GuidePainter(ok ? AppColors.ok : Colors.white)),
                     ]),
                   ),
                 ),
@@ -188,11 +204,15 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
                           text: '⏱ ${(DateTime.now().difference(first).inMilliseconds / 1000).toStringAsFixed(1)} dtk',
                           dark: true),
                     const Spacer(),
-                    _Pill(
-                      key: const Key('autoToggle'),
-                      text: 'Auto-capture ${_gate.auto ? 'ON' : 'OFF'}',
-                      on: _gate.auto,
-                      onTap: () => setState(() => _gate.setAuto(!_gate.auto)),
+                    _ModeSwitch(
+                      mode: _gate.mode,
+                      onChanged: (m) {
+                        setState(() => _gate.setMode(m));
+                        ref.read(settingsProvider.notifier).setMode(m);
+                        _showToast(m == CaptureMode.manual
+                            ? 'Mode Manual · tekan shutter, lalu atur tepi'
+                            : 'Mode Otomatis · jepret sendiri saat tajam');
+                      },
                     ),
                   ]),
                 ),
@@ -204,7 +224,7 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
                       : (s?.hint == GateHint.nextPage ? AppColors.accent : AppColors.warn),
                 ),
                 const SizedBox(height: 8),
-                if (s != null) _Meter(state: s),
+                if (s != null) _Meter(state: s, showEdge: _gate.mode == CaptureMode.auto),
                 if (_calibrate && _last != null)
                   _Pill(
                     dark: true,
@@ -323,8 +343,9 @@ class _Pill extends StatelessWidget {
 }
 
 class _Meter extends StatelessWidget {
-  const _Meter({required this.state});
+  const _Meter({required this.state, this.showEdge = true});
   final GateState state;
+  final bool showEdge;
 
   @override
   Widget build(BuildContext context) {
@@ -339,7 +360,7 @@ class _Meter extends StatelessWidget {
         FittedBox(
           fit: BoxFit.scaleDown,
           child: Row(mainAxisSize: MainAxisSize.min, spacing: 14, children: [
-            chk(state.edge, 'Tepi'),
+            if (showEdge) chk(state.edge, 'Tepi'),
             chk(state.focus, 'Fokus'),
             chk(state.still, 'Diam'),
           ]),
@@ -407,4 +428,63 @@ class _Stack extends StatelessWidget {
       ]),
     );
   }
+}
+
+/// Pilihan mode kamera: Otomatis | Manual.
+class _ModeSwitch extends StatelessWidget {
+  const _ModeSwitch({required this.mode, required this.onChanged});
+  final CaptureMode mode;
+  final ValueChanged<CaptureMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget seg(CaptureMode m, String label) {
+      final on = m == mode;
+      return GestureDetector(
+        onTap: () => onChanged(m),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+          decoration: BoxDecoration(color: on ? AppColors.accent : Colors.transparent, borderRadius: BorderRadius.circular(999)),
+          child: Text(label,
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: on ? Colors.white : AppColors.muted)),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(color: const Color(0xEBFFFFFF), borderRadius: BorderRadius.circular(999)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        seg(CaptureMode.auto, 'Otomatis'),
+        seg(CaptureMode.manual, 'Manual'),
+      ]),
+    );
+  }
+}
+
+/// Mode Manual: bingkai panduan putus-putus (tepi tidak dideteksi).
+class _GuidePainter extends CustomPainter {
+  _GuidePainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = RRect.fromRectAndRadius(
+      Rect.fromLTRB(size.width * 0.08, size.height * 0.10, size.width * 0.92, size.height * 0.94),
+      Radius.circular(size.shortestSide / 40),
+    );
+    final paint = Paint()
+      ..color = color.withValues(alpha: 0.85)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = size.shortestSide / 200;
+    for (final m in (Path()..addRRect(r)).computeMetrics()) {
+      final dash = size.shortestSide / 30;
+      for (var d = 0.0; d < m.length; d += dash * 2) {
+        canvas.drawPath(m.extractPath(d, d + dash), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_GuidePainter old) => old.color != color;
 }

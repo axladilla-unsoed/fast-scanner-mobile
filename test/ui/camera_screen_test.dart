@@ -6,7 +6,9 @@ import 'package:fastscan/domain/scan_page.dart';
 import 'package:fastscan/domain/scan_session.dart';
 import 'package:fastscan/scan/camera_pipeline.dart';
 import 'package:fastscan/scan/capture_gate.dart';
+import 'package:fastscan/storage/settings_store.dart';
 import 'package:fastscan/theme/app_theme.dart';
+import 'package:fastscan/ui/crop_screen.dart';
 import 'package:fastscan/ui/camera_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -46,10 +48,19 @@ class FakeFrameSource implements FrameSource {
 void main() {
   late FakeFrameSource src;
   late ProviderContainer c;
+  late List<List<String>> picks;
 
-  Future<void> pumpCamera(WidgetTester t) async {
+  Future<void> pumpCamera(WidgetTester t, {int burst = 1, AppSettings settings = const AppSettings()}) async {
     src = FakeFrameSource();
+    picks = [];
     c = ProviderContainer(overrides: [
+      burstCountProvider.overrideWithValue(burst),
+      burstPickerProvider.overrideWithValue((paths) async {
+        picks.add(paths);
+        return paths.last;
+      }),
+      initialSettingsProvider.overrideWithValue(settings),
+      photoInfoProvider.overrideWith((ref, path) async => const PhotoInfo(Size(1000, 1400), null)),
       frameSourceProvider.overrideWithValue(src),
       captureGateFactoryProvider.overrideWithValue(
           () => CaptureGate(sharpThreshold: 100, motionThreshold: 0.35, stillFrames: 3, focusFrames: 2)),
@@ -93,11 +104,8 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('manual shutter while blurry waits and adds no page', (t) async {
+  testWidgets('shutter while blurry waits and adds no page', (t) async {
     await pumpCamera(t);
-    await t.tap(find.byKey(const Key('autoToggle')));
-    await t.pump();
-    expect(find.text('Auto-capture OFF'), findsOneWidget);
     await t.tap(find.byKey(const Key('shutter')));
     await frames(t, 10, sharp: 40);
     expect(find.text('Menunggu tajam untuk jepret…'), findsOneWidget);
@@ -137,6 +145,50 @@ void main() {
     await frames(t, 1, sharp: 40);
     expect(find.text('✓ Tepi'), findsOneWidget);
     expect(find.text('○ Fokus'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('burst takes 3 photos, keeps the sharpest, adds one page', (t) async {
+    await pumpCamera(t, burst: 3);
+    await frames(t, 6);
+    expect(src.shots, 3);
+    expect(picks.single, ['/raw/0.jpg', '/raw/1.jpg', '/raw/2.jpg']);
+    expect(c.read(scanSessionProvider).pages.single.rawPath, '/raw/2.jpg');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('mode switch to Manual is remembered', (t) async {
+    await pumpCamera(t);
+    expect(find.text('Otomatis'), findsOneWidget);
+    await t.tap(find.text('Manual'));
+    await t.pump();
+    expect(c.read(settingsProvider).mode, CaptureMode.manual);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Manual never shoots by itself and shows no Tepi check', (t) async {
+    await pumpCamera(t, settings: const AppSettings(mode: CaptureMode.manual));
+    await frames(t, 3, sharp: 40);
+    expect(find.text('Dekatkan ke halaman · tekan shutter'), findsOneWidget);
+    await frames(t, 20);
+    expect(src.shots, 0);
+    expect(find.textContaining('Tepi'), findsNothing);
+    expect(find.text('Tajam ✓ — tekan shutter'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Manual: shutter → sharp capture → Atur tepi opens, Simpan · lanjut returns', (t) async {
+    await pumpCamera(t, settings: const AppSettings(mode: CaptureMode.manual));
+    await t.tap(find.byKey(const Key('shutter')));
+    await frames(t, 6, noQuad: true);
+    expect(src.shots, 1);
+    await t.pumpAndSettle();
+    expect(find.byType(CropScreen), findsOneWidget);
+    expect(find.text('Atur tepi halaman 1'), findsOneWidget);
+    await t.tap(find.text('Simpan · lanjut'));
+    await t.pumpAndSettle();
+    expect(find.byType(CropScreen), findsNothing);
+    expect(find.text('Selesai (1)'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
 }
