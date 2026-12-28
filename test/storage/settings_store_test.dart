@@ -42,6 +42,16 @@ void main() {
     expect((await SettingsStore(dir.path).load()).dpi, 200);
   });
 
+  test('presisi mode and presisiInfoSeen round-trip; old files default presisiInfoSeen=false', () async {
+    final store = SettingsStore(dir.path);
+    await store.save(const AppSettings(mode: CaptureMode.presisi, presisiInfoSeen: true));
+    final s = await SettingsStore(dir.path).load();
+    expect(s.mode, CaptureMode.presisi);
+    expect(s.presisiInfoSeen, isTrue);
+    File('${dir.path}/settings.json').writeAsStringSync('{"mode":"auto","dpi":200}');
+    expect((await SettingsStore(dir.path).load()).presisiInfoSeen, isFalse);
+  });
+
   test('copyWith changes one field', () {
     const a = AppSettings();
     expect(a.copyWith(dpi: 150).dpi, 150);

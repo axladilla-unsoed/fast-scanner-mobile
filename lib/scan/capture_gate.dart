@@ -40,7 +40,9 @@ class GateState {
   final bool fire;
 }
 
-enum CaptureMode { auto, manual }
+/// presisi: aturan jepret sama dengan manual (tanpa tepi, tanpa jepret sendiri);
+/// hasilnya potongan yang dijahit (lihat stitcher.dart).
+enum CaptureMode { auto, manual, presisi }
 
 /// Aturan jepret: hanya jika (Tepi ✓ — mode Otomatis saja), Fokus ✓, Diam ✓.
 ///
@@ -122,7 +124,7 @@ class CaptureGate {
   }
 
   GateState update(FrameReading r) {
-    final manualMode = _mode == CaptureMode.manual;
+    final manualMode = _mode != CaptureMode.auto;
     final edge = r.quad != null;
     final thr = _threshold(r);
 

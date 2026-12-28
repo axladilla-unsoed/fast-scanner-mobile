@@ -183,41 +183,43 @@ void main() {
     });
   });
 
-  group('manual mode (v2)', () {
-    test('never fires by itself even when everything is ready', () {
-      gate.setMode(CaptureMode.manual);
-      final s = f.feed(30);
-      expect(s.last.ready, isTrue);
-      expect(fires(s), 0);
-    });
+  for (final mode in [CaptureMode.manual, CaptureMode.presisi]) {
+    group('${mode.name} mode (manual rules)', () {
+      test('never fires by itself even when everything is ready', () {
+        gate.setMode(mode);
+        final s = f.feed(30);
+        expect(s.last.ready, isTrue);
+        expect(fires(s), 0);
+      });
 
-    test('does not require a document edge', () {
-      gate.setMode(CaptureMode.manual);
-      gate.requestManual();
-      final s = f.feed(10, noQuad: true);
-      expect(fires(s), 1);
-      expect(s.firstWhere((e) => e.fire).edge, isFalse);
-    });
+      test('does not require a document edge', () {
+        gate.setMode(mode);
+        gate.requestManual();
+        final s = f.feed(10, noQuad: true);
+        expect(fires(s), 1);
+        expect(s.firstWhere((e) => e.fire).edge, isFalse);
+      });
 
-    test('shutter request waits for sharp, also in manual', () {
-      gate.setMode(CaptureMode.manual);
-      gate.requestManual();
-      expect(fires(f.feed(20, sharp: 50, noQuad: true)), 0);
-      expect(fires(f.feed(10, noQuad: true)), 1);
-    });
+      test('shutter request waits for sharp, also in manual', () {
+        gate.setMode(mode);
+        gate.requestManual();
+        expect(fires(f.feed(20, sharp: 50, noQuad: true)), 0);
+        expect(fires(f.feed(10, noQuad: true)), 1);
+      });
 
-    test('second shutter press on the same still page fires again', () {
-      gate.setMode(CaptureMode.manual);
-      gate.requestManual();
-      expect(fires(f.feed(10, noQuad: true)), 1);
-      gate.requestManual();
-      expect(fires(f.feed(3, noQuad: true)), 1);
-    });
+      test('second shutter press on the same still page fires again', () {
+        gate.setMode(mode);
+        gate.requestManual();
+        expect(fires(f.feed(10, noQuad: true)), 1);
+        gate.requestManual();
+        expect(fires(f.feed(3, noQuad: true)), 1);
+      });
 
-    test('no searching/noEdge hint in manual', () {
-      gate.setMode(CaptureMode.manual);
-      final s = f.feed(60, sharp: 50, noQuad: true);
-      expect(s.map((e) => e.hint).toSet().intersection({GateHint.searching, GateHint.noEdge}), isEmpty);
+      test('no searching/noEdge hint in manual', () {
+        gate.setMode(mode);
+        final s = f.feed(60, sharp: 50, noQuad: true);
+        expect(s.map((e) => e.hint).toSet().intersection({GateHint.searching, GateHint.noEdge}), isEmpty);
+      });
     });
-  });
+  }
 }
