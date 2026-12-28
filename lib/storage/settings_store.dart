@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../scan/capture_gate.dart';
 
-const kDpiChoices = [150, 200, 300];
+const kDpiChoices = [150, 200, 300, 400, 500];
 
 class AppSettings {
   const AppSettings({this.mode = CaptureMode.auto, this.dpi = 200});

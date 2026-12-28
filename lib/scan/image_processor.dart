@@ -7,7 +7,7 @@ import '../domain/quad.dart';
 import '../domain/scan_page.dart';
 import 'frame_analyzer.dart';
 
-const int kLongEdge = 3900; // F4 @ 300 DPI; ekspor menurunkan sesuai DPI pilihan
+const int kLongEdge = 6500; // F4 @ 500 DPI; ekspor menurunkan sesuai DPI pilihan
 const int kJpegQuality = 72;
 
 /// Bagian tiap sisi yang dibuang setelah diluruskan.

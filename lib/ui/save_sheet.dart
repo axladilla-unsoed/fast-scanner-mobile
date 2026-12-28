@@ -180,10 +180,12 @@ class _SaveSheetState extends ConsumerState<SaveSheet> {
         const SizedBox(height: 8),
         SegmentedButton<int>(
           showSelectedIcon: false,
-          segments: const [
-            ButtonSegment(value: 150, label: _QLabel('Hemat', '150 DPI')),
-            ButtonSegment(value: 200, label: _QLabel('Standar', '200 DPI')),
-            ButtonSegment(value: 300, label: _QLabel('Tinggi', '300 DPI')),
+          style: const ButtonStyle(
+            visualDensity: VisualDensity.compact,
+            padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 2)),
+          ),
+          segments: [
+            for (final d in kDpiChoices) ButtonSegment(value: d, label: _QLabel(_kQualityName[d]!, '$d')),
           ],
           selected: {dpi},
           onSelectionChanged: (s) => ref.read(settingsProvider.notifier).setDpi(s.first),
@@ -237,12 +239,17 @@ class _SaveSheetState extends ConsumerState<SaveSheet> {
   }
 }
 
+const _kQualityName = {150: 'Hemat', 200: 'Standar', 300: 'Tinggi', 400: 'Sangat', 500: 'Maks'};
+
 class _QLabel extends StatelessWidget {
   const _QLabel(this.title, this.sub);
   final String title, sub;
   @override
-  Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, children: [
-        Text(title),
-        Text(sub, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w400)),
-      ]);
+  Widget build(BuildContext context) => FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(title, maxLines: 1),
+          Text('$sub DPI', maxLines: 1, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w400)),
+        ]),
+      );
 }

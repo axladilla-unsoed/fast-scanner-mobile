@@ -56,11 +56,14 @@ void main() {
     expect(m.cols, lessThan(m.rows));
   });
 
-  test('large photo is downscaled to long edge 3900', () async {
-    final raw = writeRaw(syntheticDoc(w: 8000, h: 6000)); // kertas ±4100 px
-    final out = await processCapture(rawPath: raw, quad: null, filter: PageFilter.document, outDir: dir.path);
-    final m = cv.imread(out);
-    expect(math.max(m.cols, m.rows), 3900);
+  test('page longer than kLongEdge (6500) is downscaled; a 12 MP photo page is kept', () async {
+    expect(kLongEdge, 6500);
+    final big = writeRaw(syntheticDoc(w: 14000, h: 10500)); // kertas ±7000 px → diperkecil
+    final mb = cv.imread(await processCapture(rawPath: big, quad: null, filter: PageFilter.document, outDir: dir.path));
+    expect(math.max(mb.cols, mb.rows), 6500);
+    final raw = writeRaw(syntheticDoc(w: 8000, h: 6000)); // kertas ±4100 px → tidak diperkecil
+    final m = cv.imread(await processCapture(rawPath: raw, quad: null, filter: PageFilter.document, outDir: dir.path));
+    expect(math.max(m.cols, m.rows), greaterThan(3900));
   });
 
   test('document and grayscale filters write single-channel jpg; original keeps color', () async {

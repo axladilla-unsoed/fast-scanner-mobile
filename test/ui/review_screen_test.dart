@@ -154,6 +154,22 @@ void main() {
     expect(find.textContaining('pada 1 dari 1 halaman'), findsOneWidget);
   });
 
+  testWidgets('Kualitas Sangat/Maks (400/500) fit a 360 dp phone and show pixel size', (t) async {
+    t.view.physicalSize = const Size(1080, 2340);
+    t.view.devicePixelRatio = 3; // 360 × 780 dp
+    addTearDown(t.view.reset);
+    await pumpReview(t, ['a']);
+    await t.tap(find.text('Lanjut simpan →'));
+    await t.pumpAndSettle();
+    expect(find.text('Sangat'), findsOneWidget);
+    await t.tap(find.text('Maks'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('4134 × 5846 px'), findsOneWidget);
+    expect(find.textContaining('Detail asli ±'), findsOneWidget);
+    expect(c.read(settingsProvider).dpi, 500);
+    expect(t.takeException(), isNull); // tidak overflow
+  });
+
   testWidgets('chosen DPI is remembered and reaches the outcome', (t) async {
     await pumpReview(t, ['a']);
     await t.tap(find.text('Lanjut simpan →'));

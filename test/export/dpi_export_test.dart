@@ -36,6 +36,13 @@ void main() {
     expect(targetLongEdge(PaperSize.a4, 300), 3508);
     expect(targetLongEdge(PaperSize.f4, 300), 3898);
     expect(targetLongEdge(null, 300), 3508); // JPG: setara A4
+    expect(targetLongEdge(PaperSize.a4, 400), 4677);
+    expect(targetLongEdge(PaperSize.f4, 500), 6496);
+  });
+
+  test('500 DPI export never upscales a 3000 px page', () async {
+    final f = await exportPdf([page('a', 2100, 3000)], PaperSize.a4, '${dir.path}/o.pdf', dpi: 500);
+    expect(pdfText(f), contains(RegExp(r'/Height\s+3000\b')));
   });
 
   test('nativeDpi is page long edge over paper height in inches', () {

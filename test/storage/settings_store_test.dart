@@ -32,6 +32,16 @@ void main() {
     expect(s.dpi, 200);
   });
 
+  test('400 and 500 DPI round-trip; unknown 600 falls back to 200', () async {
+    final store = SettingsStore(dir.path);
+    await store.save(const AppSettings(dpi: 500));
+    expect((await SettingsStore(dir.path).load()).dpi, 500);
+    await store.save(const AppSettings(dpi: 400));
+    expect((await SettingsStore(dir.path).load()).dpi, 400);
+    File('${dir.path}/settings.json').writeAsStringSync('{"mode":"auto","dpi":600}');
+    expect((await SettingsStore(dir.path).load()).dpi, 200);
+  });
+
   test('copyWith changes one field', () {
     const a = AppSettings();
     expect(a.copyWith(dpi: 150).dpi, 150);
