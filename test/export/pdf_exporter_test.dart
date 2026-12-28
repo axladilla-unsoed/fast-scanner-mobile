@@ -73,6 +73,11 @@ void main() {
     expect(pageCount(f.readAsBytesSync()), 40);
   });
 
+  test('jpg export uses custom base name when given', () async {
+    final files = await exportJpgs([plain('a'), plain('b')], dir.path, DateTime(2026), base: 'kwitansi');
+    expect(files.map((f) => f.uri.pathSegments.last), ['kwitansi_hal1.jpg', 'kwitansi_hal2.jpg']);
+  });
+
   test('jpg export names files _hal1.._halN in order and applies rotation', () async {
     final t = DateTime(2026, 12, 28, 9, 5, 7);
     final files = await exportJpgs([plain('a'), plain('b', rotation: 90)], dir.path, t);

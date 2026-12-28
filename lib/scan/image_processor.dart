@@ -42,6 +42,12 @@ Future<String> processCapture({
   return path;
 }
 
+/// Ukuran foto (orientasi EXIF diterapkan) + tepi hasil deteksi otomatis.
+(int w, int h, Quad? quad) inspectPhoto(String path) {
+  final m = cv.imread(path);
+  return (m.cols, m.rows, _detectOnPhoto(m));
+}
+
 /// Deteksi di salinan kecil (sisi panjang 1000 px), lalu skala balik.
 Quad? _detectOnPhoto(cv.Mat bgr) {
   final s = math.min(1.0, 1000 / math.max(bgr.cols, bgr.rows));
