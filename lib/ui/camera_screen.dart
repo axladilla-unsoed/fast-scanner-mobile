@@ -20,7 +20,10 @@ class CameraScreen extends ConsumerStatefulWidget {
   ConsumerState<CameraScreen> createState() => _CameraScreenState();
 }
 
+const _calibrate = bool.fromEnvironment('CALIBRATE');
+
 class _CameraScreenState extends ConsumerState<CameraScreen> {
+  FrameReading? _last;
   late final FrameSource _src;
   late final CaptureGate _gate;
   StreamSubscription<FrameReading>? _sub;
@@ -61,6 +64,7 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
     setState(() {
       _state = s;
       _quad = r.quad;
+      _last = r;
     });
     if (s.fire) _capture();
   }
@@ -195,6 +199,12 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
                 ),
                 const SizedBox(height: 8),
                 if (s != null) _Meter(state: s),
+                if (_calibrate && _last != null)
+                  _Pill(
+                    dark: true,
+                    text: 'S=${_last!.sharpness.toStringAsFixed(0)}  M=${_last!.motion.toStringAsFixed(2)}  '
+                        'Q=${_last!.quad == null ? '-' : 'ok'}',
+                  ),
                 if (s?.hint == GateHint.lowLight || _torch) ...[
                   const SizedBox(height: 10),
                   _Pill(
