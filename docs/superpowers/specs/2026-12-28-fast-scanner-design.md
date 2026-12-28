@@ -131,7 +131,7 @@ Dasar: spike `spike/stitching` (commit 986fd16, `spikes/stitching/HASIL.md`): 3 
    SIFT pada salinan sisi 1600 px → rasio Lowe 0.75 → homografi USAC_MAGSAC (3 px) antar potongan berurutan,
    dirantai ke potongan tengah. Komposisi tanpa campur: urut atas→bawah, sambungan = jalur biaya minimum
    (hindari tinta + selisih) di daerah tumpang tindih; nada potongan disamakan (linear persentil 5/50/95).
-   Kanvas dibatasi sisi panjang 5200 px.
+   Kanvas dibatasi sisi panjang 7000 px.
 6. **Tolak, jangan diam-diam simpan**: sambungan gagal bila inlier < 100, atau skala di luar 0.6–1.6, atau
    sudut potongan hasil transformasi tidak cembung. Layar: "Sambungan kurang yakin — Potongan a–b: hanya N
    titik cocok (butuh ≥100)" + [Ulangi potongan terakhir] [Batalkan halaman].
@@ -139,5 +139,8 @@ Dasar: spike `spike/stitching` (commit 986fd16, `spikes/stitching/HASIL.md`): 3 
    "🧪 Hasil jahitan") → kembali ke kamera landscape untuk halaman berikutnya.
 8. Potongan yang belum dijahit dibuang (file dihapus) bila mode diganti atau Selesai/Batal ditekan; toast
    memberi tahu.
-9. Ekspor tetap maks. 300 DPI: Presisi memastikan 300 DPI dengan detail asli (bukan 257 diperbesar).
+9. **Kualitas diperluas** (keputusan pemilik): Hemat 150 / Standar 200 / Tinggi 300 / **Sangat 400 / Maks 500**
+   DPI. Aturan "tidak pernah memperbesar" + peringatan "Detail asli ±N DPI" tetap berlaku (scan biasa ±257 →
+   400/500 tidak menambah detail; Presisi 3 potongan ±400, 4 potongan mendekati 500).
+   Gambar halaman sesi disimpan sampai sisi panjang **6500 px** (F4 @ 500 DPI); kanvas jahitan maks. 7000 px.
 10. Biaya: APK +2,6 MB (modul features2d, calib3d, flann; diukur). Target waktu jahit di HP ≤ 10 dtk / 3 potong.

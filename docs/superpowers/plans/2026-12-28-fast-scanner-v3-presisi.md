@@ -9,7 +9,7 @@
 
 ## Global Constraints
 - Branch `fast-scanner`. TDD per tugas (red → green → commit). Tanpa dependensi pub baru.
-- Konstanta: `kDetectEdge=1600`, `kLoweRatio=0.75`, `kRansacPx=3.0`, `kMinInliers=100`, skala 0.6–1.6, `kStitchLongEdge=5200`, potongan 2–4, ghost 1/3 tinggi @35%.
+- Konstanta: `kDetectEdge=1600`, `kLoweRatio=0.75`, `kRansacPx=3.0`, `kMinInliers=100`, skala 0.6–1.6, `kStitchLongEdge=7000`, `kLongEdge` 3900→6500, `kDpiChoices=[150,200,300,400,500]`, potongan 2–4, ghost 1/3 tinggi @35%.
 - Copy UI persis: "Presisi", "EKSP", "Jahit (n)", "Menjahit n potongan…", "Sambungan kurang yakin", "Potongan a–b: hanya N titik cocok (butuh ≥100)", "Ulangi potongan terakhir", "Batalkan halaman", "🧪 Hasil jahitan · pastikan 4 sudut di tepi halaman".
 
 ## Review Focus
@@ -18,6 +18,14 @@
 3. Keluar kamera / ganti mode saat Presisi → orientasi tegak dipulihkan, potongan tak terjahit dihapus → tes T4.
 4. Potongan dipotret terbalik urutan (bawah dulu) → tetap dijahit benar (urut menurut posisi, bukan waktu) → tes T1/T2.
 5. Mode `presisi` tersimpan lalu dimuat ulang; settings lama tanpa kunci baru tidak crash → tes T3.
+6. Memori: kanvas 7000 px berwarna ±100 MB/buffer — proses satu potongan per kali; diukur di HP → T2/T5.
+
+### Task 0: Kualitas 400 / 500 DPI
+**Files:** Modify `lib/storage/settings_store.dart` (`kDpiChoices`), `lib/ui/save_sheet.dart` (segmen dari `kDpiChoices`; label Hemat/Standar/Tinggi/Sangat/Maks, muat di lebar 360 dp), `lib/scan/image_processor.dart` (`kLongEdge = 6500`). Tests `test/storage/settings_store_test.dart`, `test/export/dpi_export_test.dart`, `test/ui/review_screen_test.dart`.
+- [ ] Tes: settings simpan/muat dpi 500; dpi tak dikenal (mis. 600) → 200.
+- [ ] Tes: `targetLongEdge(PaperSize.f4, 500)` = 6496, `(a4, 400)` = 4677; ekspor 500 DPI halaman 3000 px tidak diperbesar.
+- [ ] Tes: lembar Simpan menampilkan "Sangat" & "Maks"; tap "Maks" → "4134 × 5846 px" (A4) dan peringatan detail asli untuk halaman ±257 DPI; tanpa overflow di lebar 360.
+- [ ] Hijau → commit `feat(v3): Kualitas 400/500 DPI, simpan sesi sampai 6500 px`.
 
 ### Task 1: Registrasi potongan (stitcher)
 **Files:** Modify `pubspec.yaml` (include_modules + features2d, calib3d, flann); Create `lib/scan/stitcher.dart`; Test `test/scan/stitcher_test.dart`; Fixture `test/fixtures/presisi/p0..p2.jpg` (dari spike, diperkecil sisi 1600 px, ±150 KB/berkas).
@@ -37,7 +45,7 @@
 - [ ] Tes: 3 crop sintetis, crop ke-2 dikali 0.8 terang → selisih rerata baris tepat di atas/bawah sambungan < 4 level.
 - [ ] Tes: hasil vs gambar asli (di-warp balik) — beda absolut median < 6 level; tak ada piksel hasil dari dua potongan (komposisi tanpa campur: setiap piksel sama persis dengan salah satu potongan setelah koreksi nada).
 - [ ] Tes: urutan terbalik [p2,p1,p0] → ukuran hasil sama ±1% dengan urutan normal.
-- [ ] Tes: 4 potongan 4000 px → kanvas sisi panjang ≤ 5200.
+- [ ] Tes: 4 potongan 4000 px → kanvas sisi panjang ≤ 7000.
 - [ ] Implementasi: `best_seam` (DP) + koreksi nada persis spike; proses satu potongan per kali (hemat memori).
 - [ ] Hijau → commit `feat(v3): komposisi jahitan tanpa campur + penyamaan nada`.
 
