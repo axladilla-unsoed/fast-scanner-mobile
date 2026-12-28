@@ -1,0 +1,157 @@
+import 'dart:async';
+import 'dart:isolate';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui';
+
+import 'package:camera/camera.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:sensors_plus/sensors_plus.dart';
+
+import '../domain/quad.dart';
+import '../domain/scan_page.dart';
+import 'capture_gate.dart';
+import 'frame_analyzer.dart';
+import 'image_processor.dart';
+
+/// Sumber frame kamera + jepret. Quad pada [readings] berada di koordinat
+/// gambar TEGAK (portrait) berukuran [uprightSize].
+abstract class FrameSource {
+  Future<void> init();
+  Stream<FrameReading> readings();
+  Size get uprightSize;
+  Widget preview();
+  Future<String> takePicture();
+  Future<void> setTorch(bool on);
+  Future<void> dispose();
+}
+
+class CameraFrameSource implements FrameSource {
+  CameraController? _c;
+  final _out = StreamController<FrameReading>.broadcast();
+  StreamSubscription<UserAccelerometerEvent>? _accel;
+  final _motionWindow = <(int, double)>[]; // (ms, magnitudo)
+  final _clock = Stopwatch();
+  bool _busy = false;
+  int _sensor = 90;
+
+  @override
+  Future<void> init() async {
+    final cams = await availableCameras();
+    final back = cams.firstWhere((c) => c.lensDirection == CameraLensDirection.back, orElse: () => cams.first);
+    _sensor = back.sensorOrientation;
+    final c = CameraController(back, ResolutionPreset.veryHigh,
+        enableAudio: false, imageFormatGroup: ImageFormatGroup.yuv420);
+    _c = c;
+    await c.initialize();
+    await c.setFlashMode(FlashMode.off);
+    await c.setFocusMode(FocusMode.auto);
+    try {
+      await c.setFocusPoint(const Offset(0.5, 0.5));
+    } catch (_) {/* tidak semua perangkat mendukung titik fokus */}
+    _clock.start();
+    _accel = userAccelerometerEventStream(samplingPeriod: SensorInterval.gameInterval).listen((e) {
+      final now = _clock.elapsedMilliseconds;
+      _motionWindow.add((now, math.sqrt(e.x * e.x + e.y * e.y + e.z * e.z)));
+      _motionWindow.removeWhere((m) => now - m.$1 > 300);
+    });
+    await c.startImageStream(_onImage);
+  }
+
+  double get _motion =>
+      _motionWindow.isEmpty ? 0 : _motionWindow.map((m) => m.$2).reduce((a, b) => a + b) / _motionWindow.length;
+
+  Future<void> _onImage(CameraImage im) async {
+    if (_busy || _out.isClosed) return; // buang frame selama analisis sebelumnya berjalan
+    _busy = true;
+    try {
+      final y = im.planes.first;
+      final bytes = Uint8List.fromList(y.bytes);
+      final w = im.width, h = im.height, stride = y.bytesPerRow;
+      final res = await analyzeInIsolate(bytes, w, h, stride);
+      if (_out.isClosed) return;
+      _out.add(FrameReading(
+        quad: res.quad == null ? null : _toUpright(res.quad!, w.toDouble(), h.toDouble()),
+        sharpness: res.sharpness,
+        motion: _motion,
+        t: _clock.elapsed,
+      ));
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Quad _toUpright(Quad q, double w, double h) => Quad.ordered(q.pts.map((p) {
+        return switch (_sensor) {
+          90 => Offset(h - p.dy, p.dx),
+          270 => Offset(p.dy, w - p.dx),
+          180 => Offset(w - p.dx, h - p.dy),
+          _ => p,
+        };
+      }).toList());
+
+  @override
+  Size get uprightSize {
+    final s = _c?.value.previewSize ?? const Size(1920, 1080);
+    final long = math.max(s.width, s.height), short = math.min(s.width, s.height);
+    return Size(short, long);
+  }
+
+  @override
+  Stream<FrameReading> readings() => _out.stream;
+
+  @override
+  Widget preview() => _c == null ? const SizedBox() : CameraPreview(_c!);
+
+  @override
+  Future<String> takePicture() async => (await _c!.takePicture()).path;
+
+  @override
+  Future<void> setTorch(bool on) async => _c?.setFlashMode(on ? FlashMode.torch : FlashMode.off);
+
+  @override
+  Future<void> dispose() async {
+    await _accel?.cancel();
+    await _out.close();
+    final c = _c;
+    _c = null;
+    if (c != null) {
+      if (c.value.isStreamingImages) await c.stopImageStream();
+      await c.dispose();
+    }
+  }
+}
+
+/// Top-level agar closure isolate hanya membawa argumen (bukan `this`).
+Future<FrameResult> analyzeInIsolate(Uint8List y, int w, int h, int stride) =>
+    Isolate.run(() => analyzeYuv(y, w, h, stride));
+
+typedef PageProcessor = Future<String> Function({
+  required String rawPath,
+  required Quad? quad,
+  required PageFilter filter,
+  required String outDir,
+});
+
+/// Diproses di isolate terpisah agar UI tetap lancar.
+Future<String> processInIsolate({
+  required String rawPath,
+  required Quad? quad,
+  required PageFilter filter,
+  required String outDir,
+}) =>
+    Isolate.run(() => processCapture(rawPath: rawPath, quad: quad, filter: filter, outDir: outDir));
+
+final frameSourceProvider = Provider.autoDispose<FrameSource>((ref) {
+  final s = CameraFrameSource();
+  ref.onDispose(s.dispose);
+  return s;
+});
+
+final captureGateFactoryProvider = Provider<CaptureGate Function()>((_) => CaptureGate.new);
+
+final pageProcessorProvider = Provider<PageProcessor>((_) => processInIsolate);
+
+/// Folder sementara sesi (foto mentah + halaman). Di-override di main().
+final sessionDirProvider = Provider<String>((_) => throw UnimplementedError('sessionDirProvider belum di-set'));
