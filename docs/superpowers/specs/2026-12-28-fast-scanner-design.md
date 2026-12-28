@@ -44,25 +44,29 @@ PDF jadi dalam hitungan detik, untuk pemakaian pribadi.
    Tidak dipilih karena inti kebutuhan adalah kecepatan & kemudahan di HP.
 2. **Kotlin native (Android saja)** — performa terbaik, tapi pengembangan
    lebih lambat dan terkunci satu platform. Tidak dipilih.
-3. **Flutter (DIPILIH)** — satu codebase Android/iOS, plugin kamera &
+3. **Flutter (DIPILIH)** — satu codebase, plugin kamera &
    image-processing matang, cepat sampai MVP. Pengguna menyetujui Flutter.
+
+Engine scanner di dalam Flutter:
+- **ML Kit Document Scanner** (gratis, on-device) — UI kamera milik Google
+  (tidak bisa tema cerah), kriteria auto-capture tidak bisa diatur. Ditolak.
+- **Kamera sendiri + OpenCV (DIPILIH)** — kendali penuh atas syarat jepret
+  & tampilan; lebih banyak kerja, deteksi tepi perlu dikalibrasi.
 
 ## Keputusan yang sudah diambil
 
 - Platform: Flutter, target deploy Android (device USB).
-- Pemrosesan on-device: deteksi tepi (OpenCV/ML Kit document scanner),
-  koreksi perspektif, filter kontras, render PDF.
-- Kandidat implementasi scanner: ML Kit Document Scanner API (on-device,
-  gratis) untuk deteksi+crop otomatis; fallback manual crop manual jika
-  ML Kit tidak tersedia di perangkat.
+- **Engine scanner: pipeline kamera sendiri + OpenCV (opencv_dart)**, dipilih
+  pemilik 2026-12-28 menggantikan ML Kit. Alasan: hanya cara ini yang bisa
+  menjamin jepret saat tajam dan seluruh UI bertema cerah; 100% offline,
+  tidak bergantung Google Play Services. (Catatan: ML Kit sebenarnya gratis;
+  ditolak karena UI & aturan auto-capture-nya tidak bisa dikendalikan.)
+- Pemrosesan on-device: deteksi tepi, koreksi perspektif, filter, render PDF.
 
 ## Keputusan pemilik (builder check, 2026-12-28)
 
-1. **Scanner engine:** ML Kit Document Scanner (gratis). Google Play Services
-   sudah terpasang di HP (v26.49, ROM global); model diunduh sekali lewat
-   Play Services. Belum diverifikasi apakah wajib login akun Google: uji di
-   HP pada tugas pertama. Jika wajib/gagal, pakai OpenCV yang dibundle (offline penuh).
-   Tidak boleh ada komponen berbayar.
+1. **Tanpa biaya:** tidak boleh ada komponen berbayar. (Pertanyaan akun
+   Google gugur karena engine diganti ke OpenCV offline.)
 2. **Kualitas:** cukup jelas, file kecil (target < 1 MB/halaman).
 3. **Ukuran kertas:** dua opsi, **A4** (210×297 mm) dan **F4** (215×330 mm);
    jumlah halaman per PDF bebas.
