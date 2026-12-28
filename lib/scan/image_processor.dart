@@ -1,0 +1,66 @@
+import 'dart:math' as math;
+
+import 'package:opencv_dart/opencv_dart.dart' as cv;
+
+import '../domain/quad.dart';
+import '../domain/scan_page.dart';
+import 'frame_analyzer.dart';
+
+const int kLongEdge = 1754; // ≈ A4 150 DPI
+const int kJpegQuality = 72;
+
+int _seq = 0;
+
+/// Memproses foto mentah menjadi JPG halaman: orientasi EXIF diterapkan
+/// (cv.imread), diluruskan sesuai [quad] (koordinat foto; null = deteksi
+/// otomatis, gagal = seluruh foto), difilter, diperkecil ke sisi panjang
+/// [kLongEdge], disimpan di [outDir]. Mengembalikan path file baru.
+Future<String> processCapture({
+  required String rawPath,
+  required Quad? quad,
+  required PageFilter filter,
+  required String outDir,
+}) async {
+  final src = cv.imread(rawPath); // IMREAD_COLOR menerapkan orientasi EXIF
+  final q = quad ?? _detectOnPhoto(src);
+  var page = q == null ? src : _warp(src, q);
+
+  final longEdge = math.max(page.cols, page.rows);
+  if (longEdge > kLongEdge) {
+    final s = kLongEdge / longEdge;
+    page = cv.resize(page, ((page.cols * s).round(), (page.rows * s).round()), interpolation: cv.INTER_AREA);
+  }
+
+  final out = switch (filter) {
+    PageFilter.original => page,
+    PageFilter.grayscale => cv.cvtColor(page, cv.COLOR_BGR2GRAY),
+    PageFilter.document => _documentFilter(cv.cvtColor(page, cv.COLOR_BGR2GRAY)),
+  };
+
+  final path = '$outDir/page_${DateTime.now().microsecondsSinceEpoch}_${_seq++}.jpg';
+  cv.imwrite(path, out, params: cv.VecI32.fromList([cv.IMWRITE_JPEG_QUALITY, kJpegQuality]));
+  return path;
+}
+
+/// Deteksi di salinan kecil (sisi panjang 1000 px), lalu skala balik.
+Quad? _detectOnPhoto(cv.Mat bgr) {
+  final s = math.min(1.0, 1000 / math.max(bgr.cols, bgr.rows));
+  final small = s < 1 ? cv.resize(bgr, ((bgr.cols * s).round(), (bgr.rows * s).round()), interpolation: cv.INTER_AREA) : bgr;
+  final q = findDocumentQuad(cv.cvtColor(small, cv.COLOR_BGR2GRAY));
+  return q?.scale(1 / s, 1 / s);
+}
+
+cv.Mat _warp(cv.Mat src, Quad q) {
+  final size = q.rectSize;
+  final w = math.max(1, size.width.round()), h = math.max(1, size.height.round());
+  final from = cv.VecPoint.fromList(q.pts.map((p) => cv.Point(p.dx.round(), p.dy.round())).toList());
+  final to = cv.VecPoint.fromList([cv.Point(0, 0), cv.Point(w - 1, 0), cv.Point(w - 1, h - 1), cv.Point(0, h - 1)]);
+  final m = cv.getPerspectiveTransform(from, to);
+  return cv.warpPerspective(src, m, (w, h));
+}
+
+/// Teks tegas, tapi foto/stempel tidak hilang: 70% threshold + 30% gray.
+cv.Mat _documentFilter(cv.Mat gray) {
+  final th = cv.adaptiveThreshold(gray, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY, 31, 15);
+  return cv.addWeighted(th, 0.7, gray, 0.3, 0);
+}
