@@ -1,4 +1,6 @@
+import 'dart:isolate';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:opencv_dart/opencv_dart.dart' as cv;
@@ -125,6 +127,190 @@ Registration registerPieces(List<cv.Mat> gray) {
   }
   return (homs: homs, inliers: inliers, fail: null);
 }
+
+// ---------- komposisi ----------
+
+/// [canvasFromRef]: koordinat potongan tengah → koordinat [image].
+typedef Composite = ({cv.Mat image, Mat3 canvasFromRef});
+
+const _kSeamScale = 4; // jalur sambungan dicari di resolusi 1/4
+
+cv.Mat _cvMat3(Mat3 m) => cv.Mat.fromList(3, 3, cv.MatType.CV_64FC1, m);
+
+/// Tempel potongan berwarna [color] (sudah diregistrasi: [homs] → potongan tengah) ke satu kanvas.
+/// Kanvas diputar sehingga potongan pertama di atas; tiap piksel diambil dari SATU potongan
+/// (tanpa campur → tidak ada goresan ganda), sambungan lewat ruang kosong, nada disamakan.
+@visibleForTesting
+Composite composePieces(List<cv.Mat> color, List<Mat3> homs) {
+  final n = color.length;
+  List<(double, double)> cornersOf(int i, Mat3 H) {
+    final w = color[i].cols.toDouble(), h = color[i].rows.toDouble();
+    return projectPts(H, [(0, 0), (w, 0), (w, h), (0, h)]);
+  }
+
+  (double, double) center(List<(double, double)> c) =>
+      (c.fold(0.0, (s, p) => s + p.$1) / c.length, c.fold(0.0, (s, p) => s + p.$2) / c.length);
+
+  // 1. putar supaya potongan pertama di atas dan urutan memanjang ke bawah
+  final c0 = center(cornersOf(0, homs[0])), cN = center(cornersOf(n - 1, homs[n - 1]));
+  final dx = cN.$1 - c0.$1, dy = cN.$2 - c0.$2;
+  final Mat3 rot = dy.abs() >= dx.abs()
+      ? (dy >= 0 ? mat3Identity() : <double>[-1, 0, 0, 0, -1, 0, 0, 0, 1])
+      : (dx > 0 ? <double>[0, -1, 0, 1, 0, 0, 0, 0, 1] /* searah jarum jam */ : <double>[0, 1, 0, -1, 0, 0, 0, 0, 1]);
+
+  // 2. geser ke kanvas + batasi ukuran
+  final all = [for (var i = 0; i < n; i++) ...cornersOf(i, mat3Mul(rot, homs[i]))];
+  final minX = all.map((p) => p.$1).reduce(math.min), minY = all.map((p) => p.$2).reduce(math.min);
+  final maxX = all.map((p) => p.$1).reduce(math.max), maxY = all.map((p) => p.$2).reduce(math.max);
+  final s = math.min(1.0, kStitchLongEdge / math.max(maxX - minX, maxY - minY));
+  final Mat3 canvasFromRef = mat3Mul(<double>[s, 0, -minX * s, 0, s, -minY * s, 0, 0, 1], rot);
+  final W = ((maxX - minX) * s).floor(), H = ((maxY - minY) * s).floor();
+
+  // 3. urut atas → bawah
+  final order = List.generate(n, (i) => i)
+    ..sort((a, b) => center(cornersOf(a, mat3Mul(canvasFromRef, homs[a])))
+        .$2
+        .compareTo(center(cornersOf(b, mat3Mul(canvasFromRef, homs[b]))).$2));
+
+  final out = cv.Mat.zeros(H, W, cv.MatType.CV_8UC3)..setTo(cv.Scalar.all(255));
+  var have = cv.Mat.zeros(H, W, cv.MatType.CV_8UC1);
+  final kernel = cv.getStructuringElement(cv.MORPH_RECT, (9, 9));
+  for (final i in order) {
+    final M = _cvMat3(mat3Mul(canvasFromRef, homs[i]));
+    var warped = cv.warpPerspective(color[i], M, (W, H), flags: cv.INTER_CUBIC, borderValue: cv.Scalar.all(255));
+    final ones = cv.Mat.zeros(color[i].rows, color[i].cols, cv.MatType.CV_8UC1)..setTo(cv.Scalar.all(255));
+    final m = cv.erode(cv.warpPerspective(ones, M, (W, H), flags: cv.INTER_NEAREST), kernel); // buang tepi interpolasi
+    final ov = cv.bitwiseAND(have, m);
+    var take = cv.bitwiseAND(m, cv.bitwiseNOT(have));
+    if (cv.countNonZero(ov) > 0) {
+      warped = _matchTone(warped, out, ov);
+      take = cv.bitwiseOR(take, cv.bitwiseAND(ov, _belowSeam(out, warped, ov)));
+    }
+    warped.copyTo(out, mask: take);
+    have = cv.bitwiseOR(have, m);
+  }
+  return (image: out, canvasFromRef: canvasFromRef);
+}
+
+/// Salinan 1/[_kSeamScale] (INTER_NEAREST untuk masker) sebagai byte kontinu.
+cv.Mat _small(cv.Mat m, int interp) =>
+    cv.resize(m, (m.cols ~/ _kSeamScale, m.rows ~/ _kSeamScale), interpolation: interp);
+
+/// Samakan nada [piece] dengan [ref] di daerah [ov]. Beda eksposur kamera bersifat perkalian →
+/// cukup penguatan dari persentil 50/95 (didominasi kertas); tinta (p5) terlalu peka terhadap
+/// beda ketajaman antar potongan. Piksel jenuh (≥254, mis. tepi kosong) diabaikan.
+cv.Mat _matchTone(cv.Mat piece, cv.Mat ref, cv.Mat ov) {
+  final a = _small(cv.cvtColor(piece, cv.COLOR_BGR2GRAY), cv.INTER_AREA).data;
+  final b = _small(cv.cvtColor(ref, cv.COLOR_BGR2GRAY), cv.INTER_AREA).data;
+  final o = _small(ov, cv.INTER_NEAREST).data;
+  final va = <int>[], vb = <int>[];
+  for (var k = 0; k < o.length; k++) {
+    if (o[k] != 0 && a[k] < 254 && b[k] < 254) {
+      va.add(a[k]);
+      vb.add(b[k]);
+    }
+  }
+  if (va.length < 50) return piece;
+  va.sort();
+  vb.sort();
+  double pct(List<int> v, double q) => math.max(1, v[((v.length - 1) * q).round()]).toDouble();
+  final gain = ((pct(vb, .5) / pct(va, .5) + pct(vb, .95) / pct(va, .95)) / 2).clamp(0.5, 2.0);
+  if ((gain - 1).abs() < 0.005) return piece;
+  return piece.convertTo(cv.MatType.CV_8UC3, alpha: gain);
+}
+
+/// Masker (ukuran kanvas) bagian di BAWAH jalur sambungan biaya minimum di daerah [ov].
+/// Biaya = gelap(tinta) di kedua gambar + 2×selisihnya → jalur lewat ruang kosong yang cocok.
+cv.Mat _belowSeam(cv.Mat upper, cv.Mat lower, cv.Mat ov) {
+  final o = _small(ov, cv.INTER_NEAREST);
+  final w = o.cols, h = o.rows;
+  final od = o.data;
+  var x0 = w, x1 = -1, y0 = h, y1 = -1;
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      if (od[y * w + x] != 0) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+  }
+  final full = cv.Mat.zeros(ov.rows, ov.cols, cv.MatType.CV_8UC1);
+  if (x1 < x0) return full;
+  final bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  cv.Mat blurGray(cv.Mat m) => cv.gaussianBlur(_small(cv.cvtColor(m, cv.COLOR_BGR2GRAY), cv.INTER_AREA), (0, 0), 1.5);
+  final a = blurGray(upper).data, b = blurGray(lower).data;
+
+  // dynamic programming kiri → kanan, langkah ±1 baris
+  final acc = Float64List(bw * bh);
+  final back = Int8List(bw * bh);
+  double cost(int x, int y) {
+    final k = (y + y0) * w + (x + x0);
+    if (od[k] == 0) return 1e7;
+    final p = a[k], q = b[k];
+    return (255 - p) + (255 - q) + 2.0 * (p - q).abs();
+  }
+
+  for (var y = 0; y < bh; y++) {
+    acc[y * bw] = cost(0, y);
+  }
+  for (var x = 1; x < bw; x++) {
+    for (var y = 0; y < bh; y++) {
+      var best = acc[y * bw + x - 1], step = 0;
+      if (y > 0 && acc[(y - 1) * bw + x - 1] < best) {
+        best = acc[(y - 1) * bw + x - 1];
+        step = -1;
+      }
+      if (y + 1 < bh && acc[(y + 1) * bw + x - 1] < best) {
+        best = acc[(y + 1) * bw + x - 1];
+        step = 1;
+      }
+      acc[y * bw + x] = best + cost(x, y);
+      back[y * bw + x] = step;
+    }
+  }
+  final path = Int32List(bw);
+  var yb = 0;
+  for (var y = 1; y < bh; y++) {
+    if (acc[y * bw + bw - 1] < acc[yb * bw + bw - 1]) yb = y;
+  }
+  path[bw - 1] = yb;
+  for (var x = bw - 1; x > 0; x--) {
+    path[x - 1] = path[x] + back[path[x] * bw + x];
+  }
+
+  // masker kecil (di bawah jalur = 255) → perbesar ke kotak penuh
+  final small = Uint8List(bw * bh);
+  for (var x = 0; x < bw; x++) {
+    for (var y = path[x] + 1; y < bh; y++) {
+      small[y * bw + x] = 255;
+    }
+  }
+  final fx0 = x0 * _kSeamScale, fy0 = y0 * _kSeamScale;
+  final fw = math.min(bw * _kSeamScale, ov.cols - fx0), fh = math.min(bh * _kSeamScale, ov.rows - fy0);
+  final big = cv.resize(cv.Mat.fromList(bh, bw, cv.MatType.CV_8UC1, small), (fw, fh), interpolation: cv.INTER_NEAREST);
+  // semua yang di bawah kotak juga milik potongan bawah
+  if (fy0 + fh < ov.rows) {
+    full.region(cv.Rect(0, fy0 + fh, ov.cols, ov.rows - fy0 - fh)).setTo(cv.Scalar.all(255));
+  }
+  big.copyTo(full.region(cv.Rect(fx0, fy0, fw, fh)));
+  return full;
+}
+
+/// Jahit berkas potongan [paths] (urutan jepret) → JPEG di [outPath].
+Future<StitchResult> stitchPieces(List<String> paths, String outPath) async {
+  final color = [for (final p in paths) cv.imread(p)]; // orientasi EXIF diterapkan
+  final reg = registerPieces([for (final c in color) cv.cvtColor(c, cv.COLOR_BGR2GRAY)]);
+  if (reg.fail != null) return reg.fail!;
+  final out = composePieces(color, reg.homs!);
+  cv.imwrite(outPath, out.image, params: cv.VecI32.fromList([cv.IMWRITE_JPEG_QUALITY, 90]));
+  return StitchOk(outPath, reg.inliers);
+}
+
+/// Untuk UI: jahit di isolate terpisah.
+Future<StitchResult> stitchInIsolate(List<String> paths, String outPath) =>
+    Isolate.run(() => stitchPieces(paths, outPath));
 
 // ---------- matriks 3×3 kecil ----------
 

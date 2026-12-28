@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:fastscan/scan/stitcher.dart';
@@ -95,5 +96,87 @@ void main() {
     final r = registerPieces(gray);
     expect(r.fail, isNull, reason: r.fail?.reason);
     expect(r.inliers, everyElement(greaterThanOrEqualTo(kMinInliers)));
+  });
+
+  // ---------- Task 2: komposisi ----------
+  cv.Mat color(cv.Mat g) => cv.cvtColor(g, cv.COLOR_GRAY2BGR);
+
+  /// Hasil jahitan dikembalikan ke koordinat halaman asli, dibandingkan per pita 170 px:
+  /// `.tone` = |rerata hasil − rerata asli| (undakan nada), `.abs` = rerata |selisih| (salah tempat kasar;
+  /// pergeseran sub-piksel pada tepi huruf sudah memberi ±3–8, salah tempat memberi > 40).
+  ({List<double> tone, List<double> abs}) bands(cv.Mat stitched, Mat3 canvasFromRef, Mat3 pageToRef) {
+    final pageFromCanvas = mat3Inv(mat3Mul(canvasFromRef, pageToRef));
+    final m = cv.Mat.fromList(3, 3, cv.MatType.CV_64FC1, pageFromCanvas);
+    final back = cv.warpPerspective(cv.cvtColor(stitched, cv.COLOR_BGR2GRAY), m, (page.cols, page.rows),
+        borderValue: cv.Scalar.all(0));
+    final diff = cv.absDiff(back, page);
+    final rs = [for (var y = 40; y + 170 < page.rows - 40; y += 170) cv.Rect(120, y, page.cols - 240, 170)];
+    return (
+      tone: [for (final r in rs) (cv.mean(back.region(r)).val1 - cv.mean(page.region(r)).val1).abs()],
+      abs: [for (final r in rs) cv.mean(diff.region(r)).val1],
+    );
+  }
+
+  String fmt(List<double> v) => v.map((e) => e.toStringAsFixed(1)).join(' ');
+
+  test('a 20% darker piece is tone-matched: no band steps more than 4 levels', () {
+    final pieces = [for (final c in cuts) color(c.$1)];
+    pieces[2] = pieces[2].convertTo(cv.MatType.CV_8UC3, alpha: 0.8);
+    final gray = [for (final c in cuts) c.$1];
+    gray[2] = gray[2].convertTo(cv.MatType.CV_8UC1, alpha: 0.8);
+    final r = registerPieces(gray);
+    final out = composePieces(pieces, r.homs!);
+    final b = bands(out.image, out.canvasFromRef, cuts[1].$2);
+    expect(b.tone, everyElement(lessThan(4)), reason: fmt(b.tone));
+    expect(b.abs, everyElement(lessThan(12)), reason: fmt(b.abs));
+  });
+
+  test('pieces in reverse order still stitch to the same page (rotated 180°)', () {
+    final rev = [cuts[2], cuts[1], cuts[0]];
+    final r = registerPieces([for (final c in rev) c.$1]);
+    final out = composePieces([for (final c in rev) color(c.$1)], r.homs!);
+    final fwd = composePieces([for (final c in cuts) color(c.$1)], registerPieces([for (final c in cuts) c.$1]).homs!);
+    expect((out.image.rows - fwd.image.rows).abs() / fwd.image.rows, lessThan(0.01));
+    expect((out.image.cols - fwd.image.cols).abs() / fwd.image.cols, lessThan(0.01));
+    final b = bands(out.image, out.canvasFromRef, cuts[1].$2);
+    expect(b.abs, everyElement(lessThan(12)), reason: fmt(b.abs));
+    expect(b.tone, everyElement(lessThan(4)), reason: fmt(b.tone));
+  });
+
+  test('four long pieces: canvas long edge capped at kStitchLongEdge (7000)', () {
+    final tall = syntheticPage(w: 4000, h: 9600, seed: 5);
+    final starts = [0, 2200, 4400, 6600];
+    final cs = [for (var i = 0; i < 4; i++) cut(tall, starts[i], starts[i] + 3000, seed: i)];
+    final r = registerPieces([for (final c in cs) c.$1]);
+    expect(r.fail, isNull, reason: r.fail?.reason);
+    final out = composePieces([for (final c in cs) color(c.$1)], r.homs!);
+    final long = math.max(out.image.cols, out.image.rows);
+    expect(long, lessThanOrEqualTo(kStitchLongEdge));
+    expect(long, greaterThan(6500));
+  });
+
+  group('stitchPieces (files)', () {
+    late Directory dir;
+    setUp(() => dir = Directory.systemTemp.createTempSync('fastscan_stitch_'));
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    test('spike pieces (sideways landscape shots) become one upright portrait page', () async {
+      final r = await stitchPieces(
+          [for (final p in ['p0', 'p1', 'p2']) 'test/fixtures/presisi/$p.jpg'], '${dir.path}/page.jpg');
+      expect(r, isA<StitchOk>());
+      final m = cv.imread((r as StitchOk).path);
+      expect(m.isEmpty, isFalse);
+      expect(m.rows, greaterThan(m.cols)); // tegak
+      expect(r.inliers, everyElement(greaterThanOrEqualTo(kMinInliers)));
+    });
+
+    test('an unrelated piece returns StitchFail and writes no file', () async {
+      final a = '${dir.path}/a.jpg', b = '${dir.path}/b.jpg';
+      cv.imwrite(a, color(cuts[0].$1));
+      cv.imwrite(b, color(syntheticPage(seed: 42).region(cv.Rect(0, 0, 2400, 1400))));
+      final r = await stitchPieces([a, b], '${dir.path}/page.jpg');
+      expect(r, isA<StitchFail>());
+      expect(File('${dir.path}/page.jpg').existsSync(), isFalse);
+    });
   });
 }
