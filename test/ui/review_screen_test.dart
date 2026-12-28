@@ -6,6 +6,7 @@ import 'package:fastscan/domain/scan_page.dart';
 import 'package:fastscan/domain/scan_session.dart';
 import 'package:fastscan/scan/camera_pipeline.dart';
 import 'package:fastscan/storage/document_store.dart';
+import 'package:fastscan/storage/settings_store.dart';
 import 'package:fastscan/theme/app_theme.dart';
 import 'package:fastscan/ui/review_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -139,6 +140,33 @@ void main() {
     expect(pdfPages(f), 2);
     expect(String.fromCharCodes(f.readAsBytesSync()), contains('609.45'));
     expect(c.read(scanSessionProvider).pages, isEmpty);
+  });
+
+  testWidgets('Kualitas Tinggi shows pixel size and low-detail warning', (t) async {
+    await pumpReview(t, ['a']); // halaman 120×160 px → detail asli sangat rendah
+    await t.tap(find.text('Lanjut simpan →'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('1654 × 2339 px'), findsOneWidget); // default Standar 200
+    await t.tap(find.text('Tinggi'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('2480 × 3508 px'), findsOneWidget);
+    expect(find.textContaining('Detail asli ±'), findsOneWidget);
+    expect(find.textContaining('pada 1 dari 1 halaman'), findsOneWidget);
+  });
+
+  testWidgets('chosen DPI is remembered and reaches the outcome', (t) async {
+    await pumpReview(t, ['a']);
+    await t.tap(find.text('Lanjut simpan →'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Hemat'));
+    await t.pumpAndSettle();
+    expect(c.read(settingsProvider).dpi, 150);
+    await t.tap(find.byKey(const Key('saveBtn')));
+    for (var i = 0; i < 20 && saved == null; i++) {
+      await t.runAsync(() => Future.delayed(const Duration(milliseconds: 100)));
+      await t.pump();
+    }
+    expect(saved!.dpi, 150);
   });
 
   test('document store lists newest first', () async {

@@ -3,11 +3,16 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'dart:math' as math;
+import 'dart:typed_data';
+
 import '../domain/file_namer.dart';
 import '../domain/paper_size.dart';
 import '../domain/scan_session.dart';
 import '../storage/document_saver.dart';
+import '../export/page_bytes.dart';
 import '../storage/document_store.dart';
+import '../storage/settings_store.dart';
 import '../theme/app_theme.dart';
 
 /// Hasil simpan, untuk layar Selesai.
@@ -19,6 +24,7 @@ class SaveOutcome {
     required this.pages,
     required this.bytes,
     required this.elapsed,
+    this.dpi = 200,
   });
   final String path; // file pertama (PDF, atau JPG halaman 1)
   final ExportFormat format;
@@ -26,6 +32,7 @@ class SaveOutcome {
   final int pages;
   final int bytes;
   final Duration? elapsed; // jepretan pertama → tersimpan
+  final int dpi;
 
   String get name => path.split('/').last;
 }
@@ -51,14 +58,49 @@ class _SaveSheetState extends ConsumerState<SaveSheet> {
     super.dispose();
   }
 
-  int _estimateBytes() {
-    var sum = 0;
+  /// Sisi panjang tiap halaman (dibaca dari header JPEG), di-cache per path.
+  final _edges = <String, int?>{};
+  int? _longEdge(String path) => _edges.putIfAbsent(path, () {
+        try {
+          final raf = File(path).openSync();
+          final head = raf.readSync(65536);
+          raf.closeSync();
+          final s = jpegSize(Uint8List.fromList(head));
+          return s == null ? null : math.max(s.w, s.h);
+        } catch (_) {
+          return null;
+        }
+      });
+
+  PaperSize? get _paperOrNull => _fmt == ExportFormat.pdf ? _paper : null;
+
+  int _estimateBytes(int dpi) {
+    final target = targetLongEdge(_paperOrNull, dpi);
+    var sum = 0.0;
     for (final p in ref.read(scanSessionProvider).pages) {
       try {
-        sum += File(p.processedPath).lengthSync();
+        final size = File(p.processedPath).lengthSync();
+        final edge = _longEdge(p.processedPath);
+        final f = edge == null || edge <= target ? 1.0 : math.pow(target / edge, 2).toDouble();
+        sum += size * f;
       } catch (_) {}
     }
-    return sum;
+    return sum.round();
+  }
+
+  /// Halaman yang detail aslinya di bawah DPI pilihan → (jumlah, DPI asli terendah).
+  (int, int) _lowDetail(int dpi) {
+    var n = 0, minDpi = 1 << 30;
+    for (final p in ref.read(scanSessionProvider).pages) {
+      final edge = _longEdge(p.processedPath);
+      if (edge == null) continue;
+      final nd = nativeDpi(edge, _paperOrNull);
+      if (nd < dpi - 5) {
+        n++;
+        minDpi = math.min(minDpi, nd);
+      }
+    }
+    return (n, minDpi);
   }
 
   Future<void> _save() async {
@@ -75,6 +117,7 @@ class _SaveSheetState extends ConsumerState<SaveSheet> {
         paper: _paper,
         base: _name.text,
         outDir: dir.path,
+        dpi: ref.read(settingsProvider).dpi,
       );
       final bytes = files.fold<int>(0, (s, f) => s + f.lengthSync());
       final outcome = SaveOutcome(
@@ -84,6 +127,7 @@ class _SaveSheetState extends ConsumerState<SaveSheet> {
         pages: session.pages.length,
         bytes: bytes,
         elapsed: session.firstShotAt == null ? null : DateTime.now().difference(session.firstShotAt!),
+        dpi: ref.read(settingsProvider).dpi,
       );
       deleteSessionFiles(session.pages);
       ref.read(scanSessionProvider.notifier).reset();
@@ -99,6 +143,10 @@ class _SaveSheetState extends ConsumerState<SaveSheet> {
   @override
   Widget build(BuildContext context) {
     final n = ref.watch(scanSessionProvider).pages.length;
+    final dpi = ref.watch(settingsProvider).dpi;
+    final mm = _paperOrNull ?? PaperSize.a4;
+    final pxW = (mm.widthPt / 72 * dpi).round(), pxH = (mm.heightPt / 72 * dpi).round();
+    final (lowN, lowDpi) = _lowDetail(dpi);
     const label = TextStyle(fontSize: 12, color: AppColors.muted, letterSpacing: .8, fontWeight: FontWeight.w600);
     return Padding(
       padding: EdgeInsets.fromLTRB(16, 8, 16, 20 + MediaQuery.viewInsetsOf(context).bottom),
@@ -128,6 +176,31 @@ class _SaveSheetState extends ConsumerState<SaveSheet> {
           ]),
         ],
         const SizedBox(height: 14),
+        const Text('KUALITAS', style: label),
+        const SizedBox(height: 8),
+        SegmentedButton<int>(
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment(value: 150, label: _QLabel('Hemat', '150 DPI')),
+            ButtonSegment(value: 200, label: _QLabel('Standar', '200 DPI')),
+            ButtonSegment(value: 300, label: _QLabel('Tinggi', '300 DPI')),
+          ],
+          selected: {dpi},
+          onSelectionChanged: (s) => ref.read(settingsProvider.notifier).setDpi(s.first),
+        ),
+        const SizedBox(height: 6),
+        Text('$pxW × $pxH px per halaman${_fmt == ExportFormat.pdf ? '' : ' (setara A4)'}',
+            style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+        if (lowN > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              '⚠ Detail asli ±$lowDpi DPI pada $lowN dari $n halaman — disimpan apa adanya, tidak diperbesar. '
+              'Untuk detail lebih, pakai mode Manual dan potret lebih dekat.',
+              style: const TextStyle(fontSize: 12, color: Color(0xFFB45309), fontWeight: FontWeight.w600),
+            ),
+          ),
+        const SizedBox(height: 14),
         const Text('NAMA FILE', style: label),
         const SizedBox(height: 8),
         TextField(
@@ -147,7 +220,7 @@ class _SaveSheetState extends ConsumerState<SaveSheet> {
               style: const TextStyle(fontSize: 13, color: AppColors.muted),
             ),
           ),
-          Text('± ${formatBytes(_estimateBytes())}', style: const TextStyle(fontSize: 13, color: AppColors.muted)),
+          Text('± ${formatBytes(_estimateBytes(dpi))}', style: const TextStyle(fontSize: 13, color: AppColors.muted)),
         ]),
         if (_error != null) ...[
           const SizedBox(height: 8),
@@ -162,4 +235,14 @@ class _SaveSheetState extends ConsumerState<SaveSheet> {
       ]),
     );
   }
+}
+
+class _QLabel extends StatelessWidget {
+  const _QLabel(this.title, this.sub);
+  final String title, sub;
+  @override
+  Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, children: [
+        Text(title),
+        Text(sub, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w400)),
+      ]);
 }

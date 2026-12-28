@@ -19,9 +19,10 @@ class DoneScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final o = outcome;
-    final name = o.format == ExportFormat.pdf
-        ? '${o.name}${o.paper == null ? '' : ' · ${o.paper!.shortName}'}'
-        : (o.pages > 1 ? '${o.name} (+${o.pages - 1} file)' : o.name);
+    final name = (o.format == ExportFormat.pdf
+            ? '${o.name}${o.paper == null ? '' : ' · ${o.paper!.shortName}'}'
+            : (o.pages > 1 ? '${o.name} (+${o.pages - 1} file)' : o.name)) +
+        ' · ${o.dpi} DPI';
     final secs = o.elapsed == null ? null : o.elapsed!.inMilliseconds / 1000;
     return Scaffold(
       body: SafeArea(

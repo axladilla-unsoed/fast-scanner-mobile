@@ -16,11 +16,12 @@ Future<List<File>> saveDocument({
   required PaperSize paper,
   required String base,
   required String outDir,
+  int dpi = 200,
 }) async {
   final safe = base.trim().isEmpty ? baseName(DateTime.now()) : base.trim().replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
   return switch (format) {
-    ExportFormat.pdf => [await exportPdf(pages, paper, '$outDir/$safe.pdf')],
-    ExportFormat.jpg => exportJpgs(pages, outDir, DateTime.now(), base: safe),
+    ExportFormat.pdf => [await exportPdf(pages, paper, '$outDir/$safe.pdf', dpi: dpi)],
+    ExportFormat.jpg => exportJpgs(pages, outDir, DateTime.now(), base: safe, dpi: dpi),
   };
 }
 
