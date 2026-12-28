@@ -23,6 +23,27 @@
     .phone{width:100vw;height:100dvh;border-radius:0;box-shadow:none}
     .notes{display:none}
   }
+  /* ===== Mode Presisi: layar kamera LANDSCAPE ===== */
+  .phone{transition:width .35s ease,height .35s ease}
+  .phone.land{width:800px;height:360px}
+  .phone.land #camera{flex-direction:row}
+  .phone.land .cam-bottom{width:128px;height:auto;flex-direction:column;justify-content:space-between;padding:14px 10px;border-left:1px solid var(--line)}
+  .phone.land .cam-bottom .done{width:108px;font-size:13px;padding:11px 6px}
+  .phone.land .vf-paper.zoom{width:90%}
+  .phone.land .guide{top:16%;bottom:5%;left:5%;right:5%}
+  .phone.land .ghost{top:16%;left:5%;right:5%;height:30%}
+  .phone.land .hint{top:auto;bottom:62px}
+  .phone.land .meter{top:auto;bottom:10px;left:auto;right:10px;transform:none;width:200px}
+  .phone.land .pieces{bottom:10px;left:10px;transform:none}
+  .phone.land .info-sheet{left:50%;transform:translateX(-50%);width:440px;bottom:auto;top:24px}
+  .phone.land .toast{top:auto;bottom:104px}
+  .phone.land .rot-hint{display:none!important}
+  .phone.land .stitch-ov .bar{width:300px}
+  /* di HP yang dipegang tegak: putar layar kamera 90° (meniru app yang mengunci landscape) */
+  @media (max-width:500px) and (orientation:portrait){
+    .phone.land{width:100vw;height:100dvh}
+    .phone.land #camera{width:100dvh;height:100vw;inset:auto;top:0;left:100vw;transform-origin:top left;transform:rotate(90deg)}
+  }
   .notes{max-width:340px;font-size:14px;line-height:1.55;color:var(--muted)}
   .notes h1{font-size:20px;color:var(--text);margin:0 0 6px}
   .notes h2{font-size:14px;color:var(--text);margin:18px 0 6px;text-transform:uppercase;letter-spacing:.06em}
@@ -272,7 +293,7 @@
       <div class="guide" id="guide"></div>
       <div class="ghost" id="ghost"><span>Tepi bawah potongan sebelumnya — sejajarkan di sini</span></div>
       <div class="pieces" id="pieces"></div>
-      <div class="rot-hint" id="rotHint"><b>⟲</b>Putar HP mendatar<br>lalu potret bagian ATAS halaman</div>
+
       <div class="hint" id="hint">Mencari tepi dokumen…</div>
       <div class="meter" id="meter">
         <div class="chk"><span id="cEdge">○ Tepi</span><span id="cFocus">○ Fokus</span><span id="cStill">○ Diam</span></div>
@@ -289,7 +310,7 @@
     <div class="info-sheet" id="presisiInfo">
       <h4>🧪 Mode Presisi (eksperimen)</h4>
       Satu halaman dipotret <b>2–4 potongan dari dekat</b> lalu dijahit → detail ±400 DPI (biasa ±257).<br>
-      • Putar HP mendatar, mulai dari bagian <b>atas</b>.<br>
+      • Layar kamera <b>mendatar</b> — pegang HP mendatar di atas halaman, mulai dari bagian <b>atas</b>.<br>
       • Tiap potongan harus <b>tumpang tindih ±⅓</b> dengan sebelumnya (ikuti jejak ungu).<br>
       • Lebih lambat ±3× dan kadang gagal menjahit — aplikasi akan minta ulang, bukan menyimpan hasil jelek.
       <button class="btn primary" id="presisiOk">Mengerti</button>
@@ -394,7 +415,7 @@
     <li data-s="home">Daftar dokumen → tombol <b>Scan</b></li>
     <li data-s="camera">Kamera: garis <b style="color:#f59e0b">kuning</b> = tepi ketemu, sedang fokus. Berubah <b style="color:#12b76a">hijau</b> hanya jika ✓Tepi ✓Fokus ✓Diam dan ketajaman melewati garis ambang → baru dijepret. Shutter manual pun menunggu tajam (tidak pernah menyimpan foto buram).</li>
     <li data-s="camera"><b>Mode Manual</b> (folio / halaman bersambung): dekatkan kamera ke satu halaman, tepi tidak perlu terlihat semua. Tekan shutter → tetap menunggu ✓Fokus ✓Diam → layar <b>Atur tepi</b> langsung terbuka.</li>
-    <li data-s="camera"><b>Mode Presisi 🧪</b> (eksperimen): putar HP mendatar, potret 2–4 potongan dari atas ke bawah dengan tumpang tindih ±⅓ (jejak ungu = tepi bawah potongan sebelumnya) → <b>Jahit</b> → Atur tepi. Centang "simulasikan gagal" untuk melihat alur saat sambungan kurang yakin.</li>
+    <li data-s="camera"><b>Mode Presisi 🧪</b> (eksperimen): layar kamera berubah <b>landscape</b> (di app dikunci mendatar; kembali tegak di Atur tepi), potret 2–4 potongan dari atas ke bawah dengan tumpang tindih ±⅓ (jejak ungu = tepi bawah potongan sebelumnya) → <b>Jahit</b> → Atur tepi. Centang "simulasikan gagal" untuk melihat alur saat sambungan kurang yakin.</li>
     <li data-s="crop">Atur tepi: seret 4 titik (di folio: titik di sisi lipatan) → <b>Simpan tepi</b> → kembali ke kamera untuk halaman berikutnya. Di mode Otomatis langkah ini opsional (tap tumpukan kiri bawah).</li>
     <li data-s="review">Halaman: <b>seret kartu</b> untuk ubah urutan, ⟳ rotasi 90°, 🗑 hapus, + tambah halaman. Pilih filter.</li>
     <li data-s="done">Simpan: PDF/JPG, A4/F4, <b>Kualitas</b> Hemat 150 / Standar 200 / Tinggi 300 DPI (diingat), nama file otomatis → Bagikan. Jika foto kurang detail untuk DPI yang dipilih, gambar tidak diperbesar dan muncul catatan.</li>
@@ -433,8 +454,10 @@ let t0 = null, tick = null, autoOn = true, autoTimer = null, lockTimer = null, m
 let cropIdx = 0;
 
 /* ---------- navigasi ---------- */
+function setLand(){ $('#phone').classList.toggle('land', mode==='presisi' && $('#camera').classList.contains('active')); }
 function show(id){
   $$('.screen').forEach(s=>s.classList.toggle('active', s.id===id));
+  setLand();
   $$('#flowList li').forEach(li=>li.classList.toggle('on', li.dataset.s===id || (id==='review' && li.dataset.s==='review')));
   if(id==='camera') startDetect(); else { stopDetect(); pending=false; }
   if(id==='review') renderGrid();
@@ -466,7 +489,7 @@ function setVfPaper(){
   // presisi: kertas diperbesar, digeser sesuai potongan (atas → bawah)
   // presisi: kertas diperbesar; tiap potongan menampilkan ±⅓ halaman berikutnya (atas → bawah)
   const tf = mode==='presisi'
-    ? `translate(-50%, ${-8 - pieces.length*26}%)`
+    ? `translate(-50%, ${-4 - pieces.length*24}%)`
     : `translate(-50%,-50%) perspective(700px) rotateX(${rx}deg) rotateZ(${rz}deg)`;
   $('#vfPaper').style.transform = tf; $('#quad').style.transform = tf;
 }
@@ -587,7 +610,7 @@ $('#camClose').onclick = ()=>{ stopwatch(false); show(pages.length? 'review':'ho
 $('#modeSeg').onclick = e=>{
   const b=e.target.closest('button'); if(!b) return;
   mode=b.dataset.m; $$('#modeSeg button').forEach(x=>x.classList.toggle('on',x===b));
-  pending=false; pieces=[];
+  pending=false; pieces=[]; setLand();
   if(mode==='presisi'){ if(!presisiTipShown) $('#presisiInfo').classList.add('show'); }
   else { $('#presisiInfo').classList.remove('show'); toastMsg(mode==='manual'?'Mode Manual · tekan shutter, lalu atur tepi':'Mode Otomatis · jepret sendiri saat tajam'); }
   updateStack(); startDetect();
