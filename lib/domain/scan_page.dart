@@ -10,6 +10,7 @@ class ScanPage {
     required this.processedPath,
     required this.quad,
     this.rotation = 0,
+    this.stitched = false,
   });
 
   final String id;
@@ -26,11 +27,15 @@ class ScanPage {
   /// 0, 90, 180, atau 270 derajat searah jarum jam.
   final int rotation;
 
+  /// Hasil jahitan Mode Presisi ([rawPath] = gambar jahitan).
+  final bool stitched;
+
   ScanPage copyWith({String? processedPath, Quad? quad, int? rotation}) => ScanPage(
         id: id,
         rawPath: rawPath,
         processedPath: processedPath ?? this.processedPath,
         quad: quad ?? this.quad,
         rotation: rotation ?? this.rotation,
+        stitched: stitched,
       );
 }

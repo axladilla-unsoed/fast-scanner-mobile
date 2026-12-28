@@ -6,6 +6,7 @@ import 'package:fastscan/domain/scan_page.dart';
 import 'package:fastscan/domain/scan_session.dart';
 import 'package:fastscan/scan/camera_pipeline.dart';
 import 'package:fastscan/scan/capture_gate.dart';
+import 'package:fastscan/scan/stitcher.dart';
 import 'package:fastscan/storage/settings_store.dart';
 import 'package:fastscan/theme/app_theme.dart';
 import 'package:fastscan/ui/crop_screen.dart';
@@ -15,6 +16,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 final _q = Quad.ordered(const [Offset(100, 150), Offset(900, 160), Offset(880, 1700), Offset(90, 1690)]);
+
+class FakeOrientation implements OrientationLock {
+  final calls = <String>[];
+  @override
+  Future<void> landscape() async => calls.add('landscape');
+  @override
+  Future<void> portrait() async => calls.add('portrait');
+}
 
 class FakeFrameSource implements FrameSource {
   final ctrl = StreamController<FrameReading>.broadcast();
@@ -49,10 +58,15 @@ void main() {
   late FakeFrameSource src;
   late ProviderContainer c;
   late List<List<String>> picks;
+  late FakeOrientation orient;
+  late List<List<String>> stitched;
+  Future<StitchResult> Function(List<String>)? stitchResult;
 
   Future<void> pumpCamera(WidgetTester t, {int burst = 1, AppSettings settings = const AppSettings()}) async {
     src = FakeFrameSource();
     picks = [];
+    orient = FakeOrientation();
+    stitched = [];
     c = ProviderContainer(overrides: [
       burstCountProvider.overrideWithValue(burst),
       burstPickerProvider.overrideWithValue((paths) async {
@@ -68,6 +82,11 @@ void main() {
           ({required String rawPath, required Quad? quad, required PageFilter filter, required String outDir}) async =>
               '$rawPath.processed.jpg'),
       sessionDirProvider.overrideWithValue('/tmp/fastscan_test'),
+      orientationLockProvider.overrideWithValue(orient),
+      stitcherProvider.overrideWithValue((paths, out) {
+        stitched.add(List.of(paths));
+        return stitchResult?.call(paths) ?? Future.value(StitchOk(out, const [300]));
+      }),
     ]);
     await t.pumpWidget(UncontrolledProviderScope(
       container: c,
@@ -189,6 +208,144 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byType(CropScreen), findsNothing);
     expect(find.text('Selesai (1)'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  // ---------- Mode Presisi (v3) ----------
+  const presisi = AppSettings(mode: CaptureMode.presisi, presisiInfoSeen: true);
+
+  Future<void> piece(WidgetTester t) async {
+    await t.tap(find.byKey(const Key('shutter')));
+    await frames(t, 6, noQuad: true);
+  }
+
+  String doneText(WidgetTester t) {
+    final b = t.widget<FilledButton>(find.byKey(const Key('done')));
+    return (b.child! as Text).data!;
+  }
+
+  bool doneEnabled(WidgetTester t) => t.widget<FilledButton>(find.byKey(const Key('done'))).onPressed != null;
+
+  testWidgets('Presisi first time: explanation, Mengerti is remembered, screen locks landscape', (t) async {
+    await pumpCamera(t);
+    expect(find.text('EKSP'), findsOneWidget);
+    await t.tap(find.text('Presisi'));
+    await t.pump();
+    expect(c.read(settingsProvider).mode, CaptureMode.presisi);
+    expect(orient.calls.last, 'landscape');
+    expect(find.text('🧪 Mode Presisi (eksperimen)'), findsOneWidget);
+    await t.tap(find.text('Mengerti'));
+    await t.pump();
+    expect(find.text('🧪 Mode Presisi (eksperimen)'), findsNothing);
+    expect(c.read(settingsProvider).presisiInfoSeen, isTrue);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Presisi starts landscape when it was the remembered mode; explanation not repeated', (t) async {
+    await pumpCamera(t, settings: presisi);
+    expect(orient.calls, ['landscape']);
+    expect(find.text('🧪 Mode Presisi (eksperimen)'), findsNothing);
+    await frames(t, 3, sharp: 40, noQuad: true);
+    expect(find.text('Potongan 1 · bagian atas halaman'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Presisi pieces: never self-fires, Jahit (1) disabled, Jahit (2) enabled, no page yet', (t) async {
+    await pumpCamera(t, settings: presisi);
+    await frames(t, 20, noQuad: true);
+    expect(src.shots, 0);
+    await piece(t);
+    expect(src.shots, 1);
+    expect(doneText(t), 'Jahit (1)');
+    expect(doneEnabled(t), isFalse);
+    expect(find.byKey(const Key('ghost')), findsOneWidget);
+    await piece(t);
+    expect(doneText(t), 'Jahit (2)');
+    expect(doneEnabled(t), isTrue);
+    expect(c.read(scanSessionProvider).pages, isEmpty);
+    expect(stitched, isEmpty);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('4th piece stitches by itself → stitched page, Atur tepi in portrait, back to landscape', (t) async {
+    final done = Completer<StitchResult>();
+    stitchResult = (_) => done.future;
+    addTearDown(() => stitchResult = null);
+    await pumpCamera(t, settings: presisi);
+    for (var i = 0; i < 4; i++) {
+      await piece(t);
+    }
+    expect(stitched.single, ['/raw/0.jpg', '/raw/1.jpg', '/raw/2.jpg', '/raw/3.jpg']);
+    expect(find.text('Menjahit 4 potongan…'), findsOneWidget);
+    done.complete(const StitchOk('/tmp/fastscan_test/stitch.jpg', [300, 300, 300]));
+    await t.pumpAndSettle();
+    final page = c.read(scanSessionProvider).pages.single;
+    expect(page.stitched, isTrue);
+    expect(page.rawPath, '/tmp/fastscan_test/stitch.jpg');
+    expect(find.byType(CropScreen), findsOneWidget);
+    expect(find.text('🧪 Hasil jahitan · pastikan 4 sudut di tepi halaman'), findsOneWidget);
+    expect(orient.calls.last, 'portrait');
+    await t.tap(find.text('Simpan · lanjut'));
+    await t.pumpAndSettle();
+    expect(find.byType(CropScreen), findsNothing);
+    expect(orient.calls.last, 'landscape');
+    expect(doneText(t), 'Selesai (1)');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('stitch failure: message, Ulangi potongan terakhir keeps 2, Batalkan halaman clears', (t) async {
+    stitchResult = (_) async => const StitchFail(2, 3, 38, 'hanya 38 titik cocok (butuh ≥100)');
+    addTearDown(() => stitchResult = null);
+    await pumpCamera(t, settings: presisi);
+    for (var i = 0; i < 3; i++) {
+      await piece(t);
+    }
+    await t.tap(find.byKey(const Key('done')));
+    await t.pump();
+    await t.pump();
+    expect(find.text('Sambungan kurang yakin'), findsOneWidget);
+    expect(find.text('Potongan 2–3: hanya 38 titik cocok (butuh ≥100)'), findsOneWidget);
+    await t.tap(find.text('Ulangi potongan terakhir'));
+    await t.pump();
+    expect(find.text('Sambungan kurang yakin'), findsNothing);
+    expect(doneText(t), 'Jahit (2)');
+    await t.tap(find.byKey(const Key('done')));
+    await t.pump();
+    await t.pump();
+    await t.tap(find.text('Batalkan halaman'));
+    await t.pump();
+    expect(doneText(t), 'Selesai');
+    expect(doneEnabled(t), isFalse);
+    expect(c.read(scanSessionProvider).pages, isEmpty);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('switching to Otomatis drops unstitched pieces and returns to portrait', (t) async {
+    await pumpCamera(t, settings: presisi);
+    await piece(t);
+    await t.tap(find.text('Otomatis'));
+    await t.pump();
+    expect(find.text('Potongan belum dijahit dibuang'), findsOneWidget);
+    expect(orient.calls.last, 'portrait');
+    expect(doneText(t), 'Selesai');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('leaving the camera in Presisi restores portrait', (t) async {
+    await pumpCamera(t, settings: presisi);
+    await t.pumpWidget(const SizedBox());
+    expect(orient.calls.last, 'portrait');
+  });
+
+  testWidgets('portrait 360 dp: three modes + stopwatch fit without overflow', (t) async {
+    t.view.physicalSize = const Size(1080, 2340);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    await pumpCamera(t);
+    await frames(t, 5); // 1 halaman → stopwatch tampil
+    expect(find.textContaining('dtk'), findsOneWidget);
+    expect(find.text('Presisi'), findsOneWidget);
+    expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
   });
 }

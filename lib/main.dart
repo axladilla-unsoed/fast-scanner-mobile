@@ -10,6 +10,7 @@ import 'storage/settings_store.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await SystemOrientationLock().portrait(); // semua layar tegak; kamera Presisi saja yang landscape
   final tmp = await getTemporaryDirectory();
   final docs = await getApplicationDocumentsDirectory();
   final session = Directory('${tmp.path}/session')..createSync(recursive: true);

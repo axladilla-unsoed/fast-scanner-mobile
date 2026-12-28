@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:camera/camera.dart';
+import 'package:flutter/services.dart' show DeviceOrientation, SystemChrome;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sensors_plus/sensors_plus.dart';
@@ -14,6 +15,7 @@ import '../domain/scan_page.dart';
 import 'capture_gate.dart';
 import 'frame_analyzer.dart';
 import 'image_processor.dart';
+import 'stitcher.dart';
 
 /// Sumber frame kamera + jepret. Quad pada [readings] berada di koordinat
 /// gambar TEGAK (portrait) berukuran [uprightSize].
@@ -164,3 +166,23 @@ final pageProcessorProvider = Provider<PageProcessor>((_) => processInIsolate);
 
 /// Folder sementara sesi (foto mentah + halaman). Di-override di main().
 final sessionDirProvider = Provider<String>((_) => throw UnimplementedError('sessionDirProvider belum di-set'));
+
+/// Mode Presisi: layar kamera dikunci landscape; layar lain tegak.
+abstract class OrientationLock {
+  Future<void> landscape();
+  Future<void> portrait();
+}
+
+class SystemOrientationLock implements OrientationLock {
+  @override
+  Future<void> landscape() =>
+      SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+  @override
+  Future<void> portrait() => SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+}
+
+final orientationLockProvider = Provider<OrientationLock>((_) => SystemOrientationLock());
+
+typedef Stitcher = Future<StitchResult> Function(List<String> paths, String outPath);
+
+final stitcherProvider = Provider<Stitcher>((_) => stitchInIsolate);

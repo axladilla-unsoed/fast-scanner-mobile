@@ -4,11 +4,13 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../domain/presisi_pieces.dart';
 import '../domain/quad.dart';
 import '../domain/scan_page.dart';
 import '../domain/scan_session.dart';
 import '../scan/camera_pipeline.dart';
 import '../scan/capture_gate.dart';
+import '../scan/stitcher.dart';
 import '../storage/settings_store.dart';
 import 'crop_screen.dart';
 import '../theme/app_theme.dart';
@@ -40,11 +42,24 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
   Timer? _toastTimer, _ticker;
   final _pending = <Future<void>>[];
 
+  // Mode Presisi
+  late final OrientationLock _orient;
+  final _pieces = PresisiPieces();
+  bool _info = false; // lembar penjelasan
+  int _stitchingN = 0; // >0 = sedang menjahit
+  StitchFail? _fail;
+  bool get _presisi => _gate.mode == CaptureMode.presisi;
+
   @override
   void initState() {
     super.initState();
     _src = ref.read(frameSourceProvider);
     _gate = ref.read(captureGateFactoryProvider)()..setMode(ref.read(settingsProvider).mode);
+    _orient = ref.read(orientationLockProvider);
+    if (_presisi) {
+      _orient.landscape();
+      _info = !ref.read(settingsProvider).presisiInfoSeen;
+    }
     _start();
     _ticker = Timer.periodic(const Duration(milliseconds: 200), (_) {
       if (mounted && ref.read(scanSessionProvider).firstShotAt != null) setState(() {});
@@ -89,10 +104,18 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
     final burst = ref.read(burstCountProvider);
     final pick = ref.read(burstPickerProvider);
     final manual = _gate.mode == CaptureMode.manual;
+    final presisi = _presisi;
     final job = () async {
       final shots = <String>[for (var i = 0; i < burst; i++) await _src.takePicture()];
       _gate.didCapture();
       final raw = shots.length == 1 ? shots.first : await pick(shots);
+      if (presisi) {
+        _pieces.add(raw);
+        _showToast('Potongan ${_pieces.count} tersimpan · '
+            '${_pieces.canStitch ? 'lanjut atau tekan Jahit' : 'geser ke bagian berikutnya'}');
+        if (_pieces.isFull) unawaited(_stitch());
+        return;
+      }
       Directory(dir).createSync(recursive: true);
       final out = await process(rawPath: raw, quad: null, filter: filter, outDir: dir);
       final id = '${DateTime.now().microsecondsSinceEpoch}';
@@ -115,6 +138,77 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
     }
   }
 
+  void _setMode(CaptureMode m) {
+    if (m == _gate.mode) return;
+    final wasPresisi = _presisi;
+    setState(() => _gate.setMode(m));
+    ref.read(settingsProvider.notifier).setMode(m);
+    if (wasPresisi) {
+      final dropped = _pieces.count;
+      _pieces.discardAll();
+      _fail = null;
+      _info = false;
+      _orient.portrait();
+      if (dropped > 0) return _showToast('Potongan belum dijahit dibuang');
+    }
+    if (m == CaptureMode.presisi) {
+      _orient.landscape();
+      setState(() => _info = !ref.read(settingsProvider).presisiInfoSeen);
+      return _showToast('Mode Presisi 🧪 · potret 2–4 potongan, mulai dari atas');
+    }
+    _showToast(m == CaptureMode.manual
+        ? 'Mode Manual · tekan shutter, lalu atur tepi'
+        : 'Mode Otomatis · jepret sendiri saat tajam');
+  }
+
+  /// Jahit potongan → halaman baru (stitched) → Atur tepi (tegak) → kembali landscape.
+  Future<void> _stitch() async {
+    if (_stitchingN > 0 || !_pieces.canStitch) return;
+    final n = _pieces.count;
+    setState(() {
+      _stitchingN = n;
+      _fail = null;
+    });
+    final dir = ref.read(sessionDirProvider);
+    final out = '$dir/stitch_${DateTime.now().microsecondsSinceEpoch}.jpg';
+    final sw = Stopwatch()..start();
+    StitchResult r;
+    try {
+      try {
+        Directory(dir).createSync(recursive: true);
+      } catch (_) {}
+      r = await ref.read(stitcherProvider)(_pieces.paths, out);
+    } catch (e) {
+      r = StitchFail(1, n, 0, 'gagal menjahit: $e');
+    }
+    // ignore: avoid_print
+    print('FASTSCAN_STITCH ms=${sw.elapsedMilliseconds} n=$n ${r is StitchOk ? 'ok inliers=${r.inliers}' : 'fail'}');
+    if (!mounted) return;
+    if (r is StitchFail) {
+      final fail = r;
+      return setState(() {
+        _stitchingN = 0;
+        _fail = fail;
+      });
+    }
+    final ok = r as StitchOk;
+    _pieces.discardAll();
+    final processed = await ref.read(pageProcessorProvider)(
+        rawPath: ok.path, quad: null, filter: ref.read(scanSessionProvider).filter, outDir: dir);
+    final id = '${DateTime.now().microsecondsSinceEpoch}';
+    ref
+        .read(scanSessionProvider.notifier)
+        .add(ScanPage(id: id, rawPath: ok.path, processedPath: processed, quad: null, stitched: true));
+    if (!mounted) return;
+    setState(() => _stitchingN = 0);
+    await _orient.portrait();
+    if (!mounted) return;
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => CropScreen(pageId: id, fresh: true)));
+    if (!mounted) return;
+    if (_presisi) await _orient.landscape();
+    _showToast('Halaman ${ref.read(scanSessionProvider).pages.length} tersimpan · siap halaman berikutnya');
+  }
+
   void _showToast(String m) {
     if (!mounted) return;
     setState(() => _toast = m);
@@ -131,6 +225,8 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
 
   @override
   void dispose() {
+    _pieces.discardAll();
+    if (_presisi) _orient.portrait();
     _sub?.cancel();
     _toastTimer?.cancel();
     _ticker?.cancel();
@@ -140,6 +236,11 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
   String _hintText(GateState? s) {
     if (s == null) return 'Menyiapkan kamera…';
     if (_gate.manualPending && !s.ready) return 'Menunggu tajam untuk jepret…';
+    if (_presisi && s.hint == GateHint.focusing) {
+      return _pieces.count == 0
+          ? 'Potongan 1 · bagian atas halaman'
+          : 'Potongan ${_pieces.count + 1} · geser ke bawah, sejajarkan jejak';
+    }
     if (_gate.mode == CaptureMode.manual && s.hint == GateHint.focusing) return 'Dekatkan ke halaman · tekan shutter';
     return switch (s.hint) {
       GateHint.searching => 'Mencari tepi dokumen…',
@@ -160,12 +261,13 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
     final s = _state;
     final ok = s?.ready ?? false;
     final first = session.firstShotAt;
+    final land = _presisi;
+    final up = _src.uprightSize;
+    final pv = land ? Size(up.height, up.width) : up; // pratinjau mendatar saat landscape
+    final jahit = _presisi && _pieces.count > 0;
+    final busy = _stitchingN > 0 || _fail != null;
 
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: Column(children: [
-        Expanded(
-          child: Stack(fit: StackFit.expand, children: [
+    final viewer = Stack(fit: StackFit.expand, children: [
             if (_error != null)
               Center(child: Padding(
                 padding: const EdgeInsets.all(24),
@@ -176,8 +278,8 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
                 child: FittedBox(
                   fit: BoxFit.cover,
                   child: SizedBox(
-                    width: _src.uprightSize.width,
-                    height: _src.uprightSize.height,
+                    width: pv.width,
+                    height: pv.height,
                     child: Stack(fit: StackFit.expand, children: [
                       _src.preview(),
                       if (_gate.mode == CaptureMode.auto)
@@ -186,11 +288,12 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
                           painter: QuadPainter(quad: _quad, color: ok ? AppColors.ok : AppColors.warn),
                         )
                       else
-                        CustomPaint(painter: _GuidePainter(ok ? AppColors.ok : Colors.white)),
+                        CustomPaint(painter: _GuidePainter(ok ? AppColors.ok : (_presisi ? _kPurpleSoft : Colors.white))),
                     ]),
                   ),
                 ),
               ),
+            if (_presisi && _pieces.count > 0) _Ghost(key: const Key('ghost'), path: _pieces.paths.last),
             if (_flash) const ColoredBox(color: Color(0xD9FFFFFF)),
             SafeArea(
               child: Column(children: [
@@ -204,15 +307,13 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
                           text: '⏱ ${(DateTime.now().difference(first).inMilliseconds / 1000).toStringAsFixed(1)} dtk',
                           dark: true),
                     const Spacer(),
-                    _ModeSwitch(
-                      mode: _gate.mode,
-                      onChanged: (m) {
-                        setState(() => _gate.setMode(m));
-                        ref.read(settingsProvider.notifier).setMode(m);
-                        _showToast(m == CaptureMode.manual
-                            ? 'Mode Manual · tekan shutter, lalu atur tepi'
-                            : 'Mode Otomatis · jepret sendiri saat tajam');
-                      },
+                    Flexible(
+                      flex: 6,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: _ModeSwitch(mode: _gate.mode, onChanged: _setMode),
+                      ),
                     ),
                   ]),
                 ),
@@ -245,25 +346,30 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
                 ],
               ]),
             ),
+            if (_presisi) Positioned(left: 12, bottom: 12, child: _PiecesBar(count: _pieces.count)),
             if (_toast != null)
               Positioned(
                 left: 16,
                 right: 16,
-                bottom: 16,
+                bottom: _presisi ? 64 : 16,
                 child: Center(child: _Pill(text: _toast!, dark: true)),
               ),
-          ]),
-        ),
-        Container(
-          height: 140,
+          ]);
+
+    final controls = Container(
+          height: land ? null : 140,
+          width: land ? 128 : null,
           color: AppColors.surface,
-          padding: const EdgeInsets.symmetric(horizontal: 22),
-          child: Row(children: [
-            SizedBox(width: 92, child: Align(alignment: Alignment.centerLeft, child: _Stack(count: n))),
+          padding: land ? const EdgeInsets.symmetric(vertical: 18) : const EdgeInsets.symmetric(horizontal: 22),
+          child: Flex(direction: land ? Axis.vertical : Axis.horizontal, children: [
+            SizedBox(
+                width: 92,
+                child: Align(alignment: land ? Alignment.center : Alignment.centerLeft, child: _Stack(count: n))),
             const Spacer(),
             GestureDetector(
               key: const Key('shutter'),
               onTap: () {
+                if (busy || _info || _pieces.isFull) return;
                 _gate.requestManual();
                 if (!ok) _showToast('Shutter ditekan · menjepret begitu gambar tajam');
                 setState(() {});
@@ -281,17 +387,189 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
               width: 92,
               child: FilledButton(
                 key: const Key('done'),
-                style: FilledButton.styleFrom(minimumSize: const Size(0, 46), padding: EdgeInsets.zero),
-                onPressed: n == 0 ? null : _done,
-                child: Text(n == 0 ? 'Selesai' : 'Selesai ($n)'),
+                style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 46), padding: EdgeInsets.zero, backgroundColor: jahit ? _kPurple : null),
+                onPressed: jahit ? (_pieces.canStitch && !busy ? _stitch : null) : (n == 0 || busy ? null : _done),
+                child: Text(jahit ? 'Jahit (${_pieces.count})' : (n == 0 ? 'Selesai' : 'Selesai ($n)')),
               ),
             ),
           ]),
+        );
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(children: [
+        Positioned.fill(
+          child: land
+              ? Row(children: [Expanded(child: viewer), controls])
+              : Column(children: [Expanded(child: viewer), controls]),
         ),
+        if (_info)
+          _Sheet(
+            key: const Key('presisiInfo'),
+            title: '🧪 Mode Presisi (eksperimen)',
+            body: 'Satu halaman dipotret 2–4 potongan dari dekat lalu dijahit → detail ±400 DPI (biasa ±257).\n'
+                '• Pegang HP mendatar di atas halaman, mulai dari bagian atas.\n'
+                '• Tiap potongan tumpang tindih ±⅓ dengan sebelumnya (ikuti jejak ungu).\n'
+                '• ±3× lebih lambat dan kadang gagal menjahit — aplikasi meminta ulang, bukan menyimpan hasil jelek.',
+            actions: [
+              FilledButton(
+                onPressed: () {
+                  ref.read(settingsProvider.notifier).markPresisiInfoSeen();
+                  setState(() => _info = false);
+                },
+                child: const Text('Mengerti'),
+              ),
+            ],
+          ),
+        if (_stitchingN > 0)
+          _Sheet(
+            title: 'Menjahit $_stitchingN potongan…',
+            body: 'Mencocokkan titik, meluruskan, dan mencari sambungan di ruang kosong.',
+            progress: true,
+          ),
+        if (_fail != null)
+          _Sheet(
+            title: 'Sambungan kurang yakin',
+            body: 'Potongan ${_fail!.pairA}–${_fail!.pairB}: ${_fail!.reason}',
+            note: 'Ulangi potongan ${_fail!.pairB} dengan tumpang tindih lebih banyak.',
+            actions: [
+              OutlinedButton(
+                onPressed: () => setState(() {
+                  _pieces.removeLast();
+                  _fail = null;
+                }),
+                child: const Text('Ulangi potongan terakhir'),
+              ),
+              OutlinedButton(
+                onPressed: () => setState(() {
+                  _pieces.discardAll();
+                  _fail = null;
+                }),
+                child: const Text('Batalkan halaman'),
+              ),
+            ],
+          ),
       ]),
     );
   }
 }
+
+const _kPurple = Color(0xFF7C3AED);
+const _kPurpleSoft = Color(0xFFA78BFA);
+
+/// Sepertiga bawah potongan sebelumnya, samar di sepertiga atas pratinjau → panduan tumpang tindih.
+class _Ghost extends StatelessWidget {
+  const _Ghost({super.key, required this.path});
+  final String path;
+
+  @override
+  Widget build(BuildContext context) => Positioned(
+        left: 0,
+        right: 0,
+        top: 0,
+        child: IgnorePointer(
+          child: LayoutBuilder(
+            builder: (_, c) => Stack(children: [
+              Opacity(
+                opacity: 0.35,
+                child: ClipRect(
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    heightFactor: 1 / 3,
+                    child: Image.file(File(path),
+                        width: c.maxWidth,
+                        fit: BoxFit.fitWidth,
+                        cacheWidth: 1200,
+                        errorBuilder: (_, _, _) => SizedBox(width: c.maxWidth, height: 360)),
+                  ),
+                ),
+              ),
+              Positioned(left: 0, right: 0, bottom: 0, child: Container(height: 3, color: _kPurpleSoft)),
+              const Positioned(
+                left: 0,
+                right: 0,
+                bottom: 8,
+                child: Center(child: _Pill(text: 'Tepi bawah potongan sebelumnya — sejajarkan di sini', color: _kPurple)),
+              ),
+            ]),
+          ),
+        ),
+      );
+}
+
+class _PiecesBar extends StatelessWidget {
+  const _PiecesBar({required this.count});
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final slots = (count + 1).clamp(3, PresisiPieces.max);
+    return Container(
+      key: const Key('pieces'),
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+      decoration: BoxDecoration(color: const Color(0xF0FFFFFF), borderRadius: BorderRadius.circular(12)),
+      child: Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [
+        const Text('Potongan', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.text)),
+        for (var i = 0; i < slots; i++)
+          Container(
+            width: 18,
+            height: 24,
+            decoration: BoxDecoration(
+              color: i < count ? const Color(0xFFEDE9FE) : AppColors.surface2,
+              border: Border.all(color: i < count ? _kPurple : AppColors.line, width: 2),
+              borderRadius: BorderRadius.circular(4),
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
+/// Lembar di tengah layar (penjelasan / menjahit / gagal).
+class _Sheet extends StatelessWidget {
+  const _Sheet(
+      {super.key, required this.title, required this.body, this.note, this.actions = const [], this.progress = false});
+  final String title, body;
+  final String? note;
+  final List<Widget> actions;
+  final bool progress;
+
+  @override
+  Widget build(BuildContext context) => Positioned.fill(
+        child: ColoredBox(
+          color: const Color(0x99132033),
+          child: Center(
+            child: SingleChildScrollView(
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 460),
+                margin: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  if (progress) ...[
+                    const Center(child: CircularProgressIndicator(color: _kPurple)),
+                    const SizedBox(height: 14),
+                  ],
+                  Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: AppColors.text)),
+                  const SizedBox(height: 8),
+                  Text(body, style: const TextStyle(fontSize: 13, height: 1.5, color: AppColors.text)),
+                  if (note != null) ...[
+                    const SizedBox(height: 6),
+                    Text(note!, style: const TextStyle(fontSize: 13, color: AppColors.muted)),
+                  ],
+                  if (actions.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Wrap(spacing: 10, runSpacing: 8, alignment: WrapAlignment.end, children: actions),
+                  ],
+                ]),
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
 
 /// Menggambar tepi dokumen: kuning = memfokuskan, hijau = siap/tajam.
 class QuadPainter extends CustomPainter {
@@ -430,7 +708,7 @@ class _Stack extends StatelessWidget {
   }
 }
 
-/// Pilihan mode kamera: Otomatis | Manual.
+/// Pilihan mode kamera: Otomatis | Manual | Presisi (EKSP).
 class _ModeSwitch extends StatelessWidget {
   const _ModeSwitch({required this.mode, required this.onChanged});
   final CaptureMode mode;
@@ -438,15 +716,25 @@ class _ModeSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget seg(CaptureMode m, String label) {
+    Widget seg(CaptureMode m, String label, {bool exp = false}) {
       final on = m == mode;
       return GestureDetector(
         onTap: () => onChanged(m),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
           decoration: BoxDecoration(color: on ? AppColors.accent : Colors.transparent, borderRadius: BorderRadius.circular(999)),
-          child: Text(label,
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: on ? Colors.white : AppColors.muted)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Text(label,
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: on ? Colors.white : AppColors.muted)),
+            if (exp)
+              Container(
+                margin: const EdgeInsets.only(left: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                decoration: BoxDecoration(color: on ? Colors.white : _kPurple, borderRadius: BorderRadius.circular(6)),
+                child: Text('EKSP',
+                    style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: on ? _kPurple : Colors.white)),
+              ),
+          ]),
         ),
       );
     }
@@ -457,6 +745,7 @@ class _ModeSwitch extends StatelessWidget {
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         seg(CaptureMode.auto, 'Otomatis'),
         seg(CaptureMode.manual, 'Manual'),
+        seg(CaptureMode.presisi, 'Presisi', exp: true),
       ]),
     );
   }

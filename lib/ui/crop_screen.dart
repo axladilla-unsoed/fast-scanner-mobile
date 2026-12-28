@@ -83,10 +83,13 @@ class _CropScreenState extends ConsumerState<CropScreen> {
           _pts ??= _initial(pi, page.quad);
           return Column(children: [
             if (widget.fresh)
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Text('Geser titik di sisi lipatan ke batas halaman',
-                    style: TextStyle(fontSize: 13, color: AppColors.muted)),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text(
+                    page.stitched
+                        ? '🧪 Hasil jahitan · pastikan 4 sudut di tepi halaman'
+                        : 'Geser titik di sisi lipatan ke batas halaman',
+                    style: const TextStyle(fontSize: 13, color: AppColors.muted)),
               ),
             Expanded(
               child: Container(
