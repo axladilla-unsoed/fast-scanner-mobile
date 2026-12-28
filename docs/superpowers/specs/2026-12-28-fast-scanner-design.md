@@ -92,3 +92,22 @@ Engine scanner di dalam Flutter:
 ## Fase 2 (terekam, tidak dikerjakan sekarang)
 
 - Sinkronisasi opsional ke VPS milik pengguna; OCR; share sheet.
+
+## Tambahan v2 (2026-12-28, setelah uji di HP)
+
+Disetujui pemilik lewat prototype (`prototype/index.html`, commit 30d0e79, 45fc77d).
+
+1. **Mode kamera Otomatis | Manual** (menggantikan toggle Auto-capture; mode terakhir diingat).
+   - Otomatis: seperti sebelumnya (✓Tepi ✓Fokus ✓Diam → jepret sendiri).
+   - Manual (folio / halaman bersambung, foto dekat): tepi tidak disyaratkan, tidak jepret sendiri;
+     shutter tetap menunggu ✓Fokus ✓Diam; setelah jepret langsung layar "Atur tepi halaman N"
+     (sudut awal = hasil deteksi, atau kotak 6%/5% di dalam pinggir foto) → "Simpan · lanjut" → kamera.
+2. **Kualitas** di lembar Simpan: Hemat 150 / Standar 200 (default) / Tinggi 300 DPI, diingat.
+   Ukuran piksel = ukuran kertas (A4/F4; JPG setara A4) × DPI. Tidak pernah memperbesar:
+   jika detail asli halaman < DPI pilihan, halaman disimpan apa adanya + peringatan
+   "Detail asli ±N DPI pada X dari Y halaman".
+   Gambar halaman di sesi disimpan sampai sisi panjang 3900 px (F4 @ 300 DPI).
+3. **Aturan tajam baru** (dari 92 frame kalibrasi: diam+tepi median 1663, p10 1413; bergerak p10 634):
+   tajam = skor ≥ 600 DAN ≥ 85% skor tertinggi 3 detik terakhir (adaptif terhadap banyak/sedikit tulisan).
+4. **Jepret beruntun**: tiap jepretan mengambil 3 foto berurutan, yang paling tajam disimpan.
+5. Ditunda: mode panorama/stitching → spike terpisah bila hasil v2 masih kurang jelas.
