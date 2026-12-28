@@ -636,18 +636,20 @@ function openCrop(i, fresh){
   $('#cropOk').textContent = fresh ? 'Simpan · lanjut' : 'Simpan tepi';
   show('crop'); resetPts();
 }
-function resetPts(){ const w=$('#cropSvg').getBoundingClientRect(); const m=14;
-  // folio: tebakan awal — sisi lipatan belum diketahui, kotak sedikit di dalam pinggir foto
-  const folio = pages[cropIdx]?.folio, mx = folio ? w.width*0.06 : m, my = folio ? w.height*0.05 : m;
-  pts=[[mx,my],[w.width-mx,my],[w.width-mx,w.height-my],[mx,w.height-my]]; drawCrop(); }
+// titik disimpan RELATIF (0..1 terhadap kotak svg) → tetap benar walau layar berubah ukuran/orientasi
+function resetPts(){
+  const folio = pages[cropIdx]?.folio, mx = folio ? 0.06 : 0.04, my = folio ? 0.05 : 0.03;
+  pts=[[mx,my],[1-mx,my],[1-mx,1-my],[mx,1-my]]; drawCrop(); }
 function drawCrop(){
-  $('#cropSvg').innerHTML = `<polygon points="${pts.map(p=>p.join(',')).join(' ')}"/>`+pts.map((p,i)=>`<circle data-i="${i}" cx="${p[0]}" cy="${p[1]}" r="11"/>`).join('');
+  const r=$('#cropSvg').getBoundingClientRect(), px=pts.map(p=>[p[0]*r.width,p[1]*r.height]);
+  $('#cropSvg').innerHTML = `<polygon points="${px.map(p=>p.join(',')).join(' ')}"/>`+px.map((p,i)=>`<circle data-i="${i}" cx="${p[0]}" cy="${p[1]}" r="11"/>`).join('');
 }
+new ResizeObserver(()=>{ if(pts.length) drawCrop(); }).observe($('#cropSvg'));
 (function(){
   let drag=null; const svg=$('#cropSvg');
   svg.addEventListener('pointerdown',e=>{ if(e.target.tagName==='circle'){drag=+e.target.dataset.i; try{svg.setPointerCapture(e.pointerId)}catch(_){}} });
   svg.addEventListener('pointermove',e=>{ if(drag===null)return; const r=svg.getBoundingClientRect();
-    pts[drag]=[Math.max(0,Math.min(r.width,e.clientX-r.left)),Math.max(0,Math.min(r.height,e.clientY-r.top))]; drawCrop(); });
+    pts[drag]=[Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))]; drawCrop(); });
   svg.addEventListener('pointerup',()=>drag=null);
 })();
 $('#cropReset').onclick=resetPts;
