@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:opencv_dart/opencv_dart.dart' as cv;
@@ -6,7 +7,7 @@ import '../domain/quad.dart';
 import '../domain/scan_page.dart';
 import 'frame_analyzer.dart';
 
-const int kLongEdge = 2200; // ≈ A4 190 DPI — cukup untuk tulisan tangan
+const int kLongEdge = 3900; // F4 @ 300 DPI; ekspor menurunkan sesuai DPI pilihan
 const int kJpegQuality = 72;
 
 /// Bagian tiap sisi yang dibuang setelah diluruskan.
@@ -43,6 +44,34 @@ Future<String> processCapture({
   final path = '$outDir/page_${DateTime.now().microsecondsSinceEpoch}_${_seq++}.jpg';
   cv.imwrite(path, out, params: cv.VecI32.fromList([cv.IMWRITE_JPEG_QUALITY, kJpegQuality]));
   return path;
+}
+
+/// Jepret beruntun: kembalikan foto paling tajam (varian Laplacian pada salinan
+/// sisi 1000 px), hapus sisanya. File yang tidak terbaca dilewati.
+String pickSharpest(List<String> paths) {
+  if (paths.length == 1) return paths.first;
+  String? best;
+  var bestScore = -1.0;
+  for (final p in paths) {
+    final m = cv.imread(p, flags: cv.IMREAD_GRAYSCALE);
+    if (m.isEmpty) continue;
+    final s = math.min(1.0, 1000 / math.max(m.cols, m.rows));
+    final small = s < 1 ? cv.resize(m, ((m.cols * s).round(), (m.rows * s).round()), interpolation: cv.INTER_AREA) : m;
+    final score = sharpness(small, null);
+    if (score > bestScore) {
+      bestScore = score;
+      best = p;
+    }
+  }
+  best ??= paths.first;
+  for (final p in paths) {
+    if (p != best) {
+      try {
+        File(p).deleteSync();
+      } catch (_) {}
+    }
+  }
+  return best;
 }
 
 /// Ukuran foto (orientasi EXIF diterapkan) + tepi hasil deteksi otomatis.

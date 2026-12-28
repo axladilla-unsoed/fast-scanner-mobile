@@ -56,11 +56,11 @@ void main() {
     expect(m.cols, lessThan(m.rows));
   });
 
-  test('large photo is downscaled to long edge 2200', () async {
-    final raw = writeRaw(syntheticDoc(w: 6000, h: 4500)); // kertas ±3100 px
+  test('large photo is downscaled to long edge 3900', () async {
+    final raw = writeRaw(syntheticDoc(w: 8000, h: 6000)); // kertas ±4100 px
     final out = await processCapture(rawPath: raw, quad: null, filter: PageFilter.document, outDir: dir.path);
     final m = cv.imread(out);
-    expect(math.max(m.cols, m.rows), 2200);
+    expect(math.max(m.cols, m.rows), 3900);
   });
 
   test('document and grayscale filters write single-channel jpg; original keeps color', () async {
@@ -69,6 +69,26 @@ void main() {
       final out = await processCapture(rawPath: raw, quad: null, filter: f, outDir: dir.path);
       expect(cv.imread(out, flags: cv.IMREAD_UNCHANGED).channels, ch, reason: f.name);
     }
+  });
+
+  test('pickSharpest keeps the sharpest photo and deletes the others', () {
+    final blur1 = writeRaw(syntheticDoc(blur: true), 'b1.jpg');
+    final sharp = writeRaw(syntheticDoc(), 's.jpg');
+    final blur2 = writeRaw(syntheticDoc(blur: true, rotDeg: 9), 'b2.jpg');
+    expect(pickSharpest([blur1, sharp, blur2]), sharp);
+    expect(File(sharp).existsSync(), isTrue);
+    expect(File(blur1).existsSync() || File(blur2).existsSync(), isFalse);
+  });
+
+  test('pickSharpest with one photo returns it untouched', () {
+    final only = writeRaw(syntheticDoc(), 'only.jpg');
+    expect(pickSharpest([only]), only);
+    expect(File(only).existsSync(), isTrue);
+  });
+
+  test('pickSharpest skips unreadable files', () {
+    final ok = writeRaw(syntheticDoc(), 'ok.jpg');
+    expect(pickSharpest(['${dir.path}/missing.jpg', ok]), ok);
   });
 
   test('each call writes a new file', () async {
