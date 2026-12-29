@@ -189,6 +189,29 @@
     display:flex;flex-direction:column;gap:12px}
 
   /* SAVE sheet */
+  .docsum{font-size:12px;color:var(--muted);padding:0 20px 6px}
+  .doc{position:relative;user-select:none;-webkit-user-select:none}
+  .doc.sel{outline:2px solid var(--accent);background:#eef5ff}
+  .doc .chk{width:22px;height:22px;border-radius:50%;border:2px solid var(--line);flex-shrink:0;display:none;place-items:center;font-size:13px;color:#fff}
+  .selecting .doc .chk{display:grid}
+  .selecting .doc .iconbtn{display:none}
+  .doc.sel .chk{background:var(--accent);border-color:var(--accent)}
+  .selbar{display:none;align-items:center;gap:10px;padding:10px 16px;background:var(--surface);border-bottom:1px solid var(--line)}
+  .selecting .selbar{display:flex}
+  .selecting .topbar{display:none}
+  .selbar b{flex:1;font-size:15px}
+  .act-list{display:flex;flex-direction:column}
+  .act-list button{background:none;border:0;text-align:left;padding:14px 6px;font-size:15px;color:var(--text);display:flex;gap:14px;align-items:center;border-radius:10px}
+  .act-list button:active{background:var(--surface2)}
+  .act-list .danger{color:var(--danger)}
+  .dlg-bg{position:absolute;inset:0;background:rgba(15,30,55,.45);z-index:40;display:none;align-items:center;justify-content:center;padding:24px}
+  .dlg-bg.show{display:flex}
+  .dlg{background:#fff;border-radius:20px;padding:20px;width:100%;max-width:340px;display:flex;flex-direction:column;gap:12px}
+  .dlg h4{margin:0;font-size:17px}
+  .dlg p{margin:0;font-size:13px;color:var(--muted);line-height:1.5}
+  .dlg .row{display:flex;gap:10px;justify-content:flex-end}
+  .dlg .row .btn{padding:10px 16px}
+  .btn.danger{background:var(--danger);color:#fff}
   .sheet-bg{position:absolute;inset:0;background:rgba(15,30,55,.35);opacity:0;pointer-events:none;transition:opacity .2s;z-index:20}
   .sheet-bg.show{opacity:1;pointer-events:auto}
   .sheet{position:absolute;left:0;right:0;bottom:0;background:var(--surface);border-radius:22px 22px 0 0;
@@ -277,7 +300,24 @@
   <!-- 1. HOME -->
   <section class="screen active" id="home">
     <div class="topbar"><h2>FastScan</h2><button class="iconbtn" title="Pengaturan">⚙︎</button></div>
+    <div class="selbar"><button class="iconbtn" id="selCancel">✕</button><b id="selCount">0 dipilih</b>
+      <button class="btn ghost" id="selAll" style="padding:8px 12px">Semua</button>
+      <button class="btn danger" id="selDel" style="padding:8px 14px">🗑 Hapus</button></div>
+    <div class="docsum" id="docSum"></div>
     <div class="list" id="docList"></div>
+    <div class="sheet-bg" id="docSheetBg"></div>
+    <div class="sheet" id="docSheet">
+      <div class="grab"></div>
+      <div style="font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" id="docSheetName"></div>
+      <div class="act-list">
+        <button data-a="open">📄 Buka</button>
+        <button data-a="share">↗ Bagikan</button>
+        <button data-a="rename">✏️ Ganti nama</button>
+        <button data-a="select">☑︎ Pilih beberapa</button>
+        <button data-a="delete" class="danger">🗑 Hapus</button>
+      </div>
+    </div>
+    <div class="dlg-bg" id="dlgBg"><div class="dlg" id="dlg"></div></div>
     <button class="fab" id="startScan">📷 Scan</button>
   </section>
 
@@ -412,7 +452,7 @@
   <div>Prototype yang bisa diklik untuk menguji UI & alur. Belum ada kamera atau PDF sungguhan; dokumen dan deteksi tepi masih tiruan.</div>
   <h2>Alur (layar aktif ditandai)</h2>
   <ol id="flowList">
-    <li data-s="home">Daftar dokumen → tombol <b>Scan</b></li>
+    <li data-s="home">Daftar dokumen → tombol <b>Scan</b>. Ketuk = buka. <b>⋮</b> = Buka / Bagikan / Ganti nama / Pilih beberapa / Hapus (dengan konfirmasi). <b>Tekan lama</b> = mode pilih → hapus banyak sekaligus. Ringkasan di atas: jumlah dokumen & total MB di HP.</li>
     <li data-s="camera">Kamera: garis <b style="color:#f59e0b">kuning</b> = tepi ketemu, sedang fokus. Berubah <b style="color:#12b76a">hijau</b> hanya jika ✓Tepi ✓Fokus ✓Diam dan ketajaman melewati garis ambang → baru dijepret. Shutter manual pun menunggu tajam (tidak pernah menyimpan foto buram).</li>
     <li data-s="camera"><b>Mode Manual</b> (folio / halaman bersambung): dekatkan kamera ke satu halaman, tepi tidak perlu terlihat semua. Tekan shutter → tetap menunggu ✓Fokus ✓Diam → layar <b>Atur tepi</b> langsung terbuka.</li>
     <li data-s="camera"><b>Mode Presisi 🧪</b> (eksperimen): layar kamera berubah <b>landscape</b> (di app dikunci mendatar; kembali tegak di Atur tepi), potret potongan dari atas ke bawah sebanyak yang perlu dengan tumpang tindih ±⅓ (jejak ungu = tepi bawah potongan sebelumnya) → <b>Jahit</b> → Atur tepi. Centang "simulasikan gagal" untuk melihat alur saat sambungan kurang yakin.</li>
@@ -465,19 +505,74 @@ function show(id){
 }
 
 /* ---------- home ---------- */
+let selecting=false, sel=new Set(), docIdx=-1;
+const mb = d=>parseFloat(d.size.replace(',','.'))*(d.size.includes('MB')?1:0.001);
 function renderDocs(){
   const el = $('#docList');
-  if(!docs.length){el.innerHTML='<div class="empty">Belum ada dokumen.<br>Tekan Scan untuk mulai.</div>';return;}
+  $('#home').classList.toggle('selecting', selecting);
+  const tot = docs.reduce((a,d)=>a+mb(d),0);
+  $('#docSum').textContent = docs.length ? `${docs.length} dokumen · ${tot.toFixed(1).replace('.',',')} MB di HP` : '';
+  $('#selCount').textContent = `${sel.size} dipilih`;
+  $('#selDel').disabled = !sel.size;
+  if(!docs.length){selecting=false; $('#home').classList.remove('selecting'); el.innerHTML='<div class="empty">Belum ada dokumen.<br>Tekan Scan untuk mulai.</div>';return;}
   el.innerHTML = docs.map((d,i)=>`
-    <div class="doc">
+    <div class="doc ${sel.has(i)?'sel':''}" data-i="${i}">
+      <div class="chk">✓</div>
       <div class="thumb f-doc"><div class="paper" style="padding:8% 10%;gap:6%">${paperHTML(d.v)}</div></div>
       <div class="meta">
         <div class="name">${d.name}</div>
         <div class="sub">${d.fresh?'<span class="new">BARU</span> ':''}${d.pages} hlm · ${d.size} · ${d.when}</div>
       </div>
-      <button class="iconbtn" title="Bagikan" onclick="toastMsg('Membuka menu Bagikan Android…')">↗</button>
+      <button class="iconbtn" data-more="${i}" title="Lainnya">⋮</button>
     </div>`).join('');
 }
+(function(){
+  const el=$('#docList'); let lp=null, longed=false;
+  el.addEventListener('pointerdown',e=>{ const c=e.target.closest('.doc'); if(!c||e.target.closest('[data-more]'))return;
+    longed=false; lp=setTimeout(()=>{ longed=true; selecting=true; sel.add(+c.dataset.i); renderDocs(); toastMsg('Mode pilih · ketuk dokumen lain'); },500); });
+  ['pointerup','pointerleave','pointercancel'].forEach(t=>el.addEventListener(t,()=>clearTimeout(lp)));
+  el.addEventListener('click',e=>{
+    const more=e.target.closest('[data-more]'); if(more){ openDocSheet(+more.dataset.more); return; }
+    const c=e.target.closest('.doc'); if(!c||longed) return; const i=+c.dataset.i;
+    if(selecting){ sel.has(i)?sel.delete(i):sel.add(i); if(!sel.size) selecting=false; renderDocs(); }
+    else toastMsg(`Membuka ${docs[i].name} di penampil PDF…`);
+  });
+})();
+function openDocSheet(i){ docIdx=i; $('#docSheetName').textContent=docs[i].name; $('#docSheet').classList.add('show'); $('#docSheetBg').classList.add('show'); }
+function closeDocSheet(){ $('#docSheet').classList.remove('show'); $('#docSheetBg').classList.remove('show'); }
+$('#docSheetBg').onclick=closeDocSheet;
+function dialog(html){ $('#dlg').innerHTML=html; $('#dlgBg').classList.add('show'); }
+function closeDlg(){ $('#dlgBg').classList.remove('show'); }
+function confirmDelete(idxs){
+  const one = idxs.length===1;
+  const size = idxs.reduce((a,i)=>a+mb(docs[i]),0).toFixed(1).replace('.',',');
+  dialog(`<h4>Hapus ${one?'dokumen':idxs.length+' dokumen'}?</h4>
+    <p>${one?'<b>'+docs[idxs[0]].name+'</b><br>':''}File dihapus permanen dari HP (±${size} MB). Salinan yang sudah dibagikan tidak terpengaruh.</p>
+    <div class="row"><button class="btn ghost" id="dNo">Batal</button><button class="btn danger" id="dYes">Hapus</button></div>`);
+  $('#dNo').onclick=closeDlg;
+  $('#dYes').onclick=()=>{ docs=docs.filter((_,i)=>!idxs.includes(i)); sel.clear(); selecting=false; closeDlg(); renderDocs(); toastMsg(one?'Dokumen dihapus':`${idxs.length} dokumen dihapus`); };
+}
+function rename(i){
+  const d=docs[i], ext=d.name.slice(d.name.lastIndexOf('.')), base=d.name.slice(0,d.name.lastIndexOf('.'));
+  dialog(`<h4>Ganti nama</h4><input class="field" id="rnIn" value="${base}"><p id="rnErr" style="color:var(--danger)"></p>
+    <div class="row"><button class="btn ghost" id="dNo">Batal</button><button class="btn primary" id="dYes">Simpan</button></div>`);
+  const inp=$('#rnIn'); setTimeout(()=>{inp.focus(); inp.select();},50);
+  $('#dNo').onclick=closeDlg;
+  $('#dYes').onclick=()=>{ const v=inp.value.trim().replace(/[\\/:*?"<>|]/g,'_');
+    if(!v){ $('#rnErr').textContent='Nama tidak boleh kosong'; return; }
+    if(docs.some((x,j)=>j!==i && x.name===v+ext)){ $('#rnErr').textContent='Nama sudah dipakai dokumen lain'; return; }
+    d.name=v+ext; closeDlg(); renderDocs(); toastMsg('Nama diganti'); };
+}
+$('#docSheet').addEventListener('click',e=>{ const b=e.target.closest('[data-a]'); if(!b)return; const a=b.dataset.a, i=docIdx; closeDocSheet();
+  if(a==='open') toastMsg(`Membuka ${docs[i].name} di penampil PDF…`);
+  if(a==='share') toastMsg('Membuka menu Bagikan Android…');
+  if(a==='rename') rename(i);
+  if(a==='delete') confirmDelete([i]);
+  if(a==='select'){ selecting=true; sel=new Set([i]); renderDocs(); }
+});
+$('#selCancel').onclick=()=>{ selecting=false; sel.clear(); renderDocs(); };
+$('#selAll').onclick=()=>{ sel=new Set(docs.map((_,i)=>i)); renderDocs(); };
+$('#selDel').onclick=()=>{ if(sel.size) confirmDelete([...sel]); };
 $('#startScan').onclick = ()=>{ pages=[]; t0=null; stopwatch(false); updateStack(); show('camera'); };
 
 /* ---------- kamera ---------- */
