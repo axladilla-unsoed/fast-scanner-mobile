@@ -35,6 +35,18 @@ Pemicu: (1) force close saat menjahit struk (SIGSEGV), (2) deteksi tepi gagal di
 | Foto tak terbaca | "Salah satu foto potongan tidak bisa dibaca." | Ulangi potongan itu · Batalkan |
 | Lainnya | "Terjadi kesalahan tak terduga saat menjahit." + kode singkat | Coba lagi · Bagikan laporan · Batalkan |
 
+## Ulangi potongan yang tepat (masukan pemilik 29 Des)
+Masalah: pesan hanya angka ("46 titik < 60"), tidak jelas potongan mana; "Ulangi potongan terakhir" membuang potongan
+terakhir lalu jepretan baru *ditambah* di akhir — salah bila sambungan yang gagal ada di tengah.
+- Layar gagal menampilkan **deretan potongan bernomor**; pasangan gagal merah dengan ✕, sambungan lain ✓.
+- Pesan: "Potongan b tidak nyambung dengan potongan a — bagian yang sama kurang banyak terlihat di keduanya."
+  Angka titik cocok hanya di "Detail".
+- Pilihan bawaan = potongan b; pengguna bisa mengetuk potongan lain. Tombol utama "Ulangi potongan N".
+- Jepretan ulang **mengganti potongan N di tempatnya** (bukan menambah); spanduk "Mengganti potongan N dari M ·
+  sejajarkan dengan jejak potongan N−1"; jejak ungu = potongan N−1; setelah jepret → **jahit ulang otomatis**.
+- Log `FASTSCAN_STITCH` mencatat pasangan & alasan kegagalan.
+- Tata letak landscape: panel kontrol kamera tidak boleh terpotong (temuan screenshot HP 15.23).
+
 ## Pemulihan crash (Q1/Q9)
 - Sebelum menjahit: tulis penanda `stitch_pending.json` (daftar path potongan, waktu) di folder sesi; potongan
   **tidak** dibersihkan `cleanTempOnStart` selama penanda ada. Hapus penanda saat selesai/gagal-tertangani.

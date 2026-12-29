@@ -279,6 +279,23 @@
   .stitch-ov h3{margin:0;font-size:18px}
   .stitch-ov p{margin:0;color:var(--muted);font-size:13px}
   .stitch-ov .err{color:var(--danger);font-weight:700}
+  .phone.land .stitch-ov{justify-content:flex-start;overflow:auto;gap:8px;padding:14px 28px}
+  .phone.land .stitch-ov h3{font-size:16px}
+  .phone.land .stitch-ov p{font-size:12px;line-height:1.45}
+  .stitch-btns .btn{padding:10px 14px}
+  .stitch-btns .small{flex:0 0 auto;background:transparent;color:var(--muted);border:0;font-weight:600}
+  .pstrip{display:flex;align-items:center;justify-content:center;gap:4px;flex-wrap:wrap;margin:4px 0}
+  .pthumb{width:54px;height:40px;border-radius:6px;border:2px solid var(--line);background:#fff;position:relative;cursor:pointer;
+    display:grid;place-items:center;font-weight:800;font-size:15px;color:var(--muted);overflow:hidden}
+  .pthumb::before{content:'';position:absolute;left:8px;right:8px;top:9px;height:3px;background:#cbd5e1;box-shadow:0 7px 0 #cbd5e1,0 14px 0 #cbd5e1,0 21px 0 #e2e8f0}
+  .pthumb b{position:relative;background:rgba(255,255,255,.85);border-radius:5px;padding:0 4px}
+  .pthumb.bad{border-color:var(--danger);background:#fff1f1}
+  .pthumb.sel{outline:3px solid #7c3aed;outline-offset:1px}
+  .plink{font-size:13px;color:#16a34a;font-weight:800}
+  .plink.bad{color:var(--danger)}
+  .retake-banner{position:absolute;top:56px;left:50%;transform:translateX(-50%);background:#7c3aed;color:#fff;font-size:13px;font-weight:700;
+    padding:6px 12px;border-radius:999px;display:none;z-index:6;white-space:nowrap}
+  .retaking .retake-banner{display:block}
   .info-sheet{position:absolute;left:12px;right:12px;bottom:160px;background:#fff;border-radius:18px;padding:16px;z-index:25;
     box-shadow:0 10px 30px rgba(20,40,80,.25);display:none;font-size:13px;line-height:1.5;color:var(--text)}
   .info-sheet.show{display:block}
@@ -333,6 +350,7 @@
       <div class="guide" id="guide"></div>
       <div class="ghost" id="ghost"><span>Tepi bawah potongan sebelumnya — sejajarkan di sini</span></div>
       <div class="pieces" id="pieces"></div>
+      <div class="retake-banner" id="retakeBanner"></div>
 
       <div class="hint" id="hint">Mencari tepi dokumen…</div>
       <div class="meter" id="meter">
@@ -359,9 +377,11 @@
       <h3 id="stitchTitle">Menjahit 3 potongan…</h3>
       <div class="bar"><div id="stitchBar"></div></div>
       <p id="stitchMsg">Mencocokkan titik di daerah tumpang tindih</p>
-      <div id="stitchBtns" style="display:none;gap:10px;width:100%">
-        <button class="btn ghost" id="stitchRetake" style="flex:1">Ulangi potongan terakhir</button>
-        <button class="btn ghost" id="stitchCancel" style="flex:1">Batalkan halaman</button>
+      <div class="pstrip" id="pstrip" style="display:none"></div>
+      <div id="stitchBtns" class="stitch-btns" style="display:none;gap:8px;width:100%;max-width:520px;align-items:center">
+        <button class="btn small" id="stitchCancel">Batalkan halaman</button>
+        <button class="btn small" id="stitchDetail">Detail</button>
+        <button class="btn primary" id="stitchRetake" style="flex:1">Ulangi potongan 3</button>
       </div>
 
     </div>
@@ -490,7 +510,7 @@ let pages = [];            // {id, v, rot}
 let filter = 'f-doc';
 let fmt = 'pdf', size = 'A4', dpi = +(localStorage.getItem('fs_dpi')||200);
 let nextId = 1, vfVariant = 0;
-let t0 = null, tick = null, autoOn = true, autoTimer = null, lockTimer = null, mode = 'auto', pieces = [], presisiTipShown = false, simFail = false;
+let t0 = null, tick = null, autoOn = true, autoTimer = null, lockTimer = null, mode = 'auto', pieces = [], presisiTipShown = false, simFail = false, retakeIdx = -1, failPair = null, retakeSel = -1;
 let cropIdx = 0;
 
 /* ---------- navigasi ---------- */
@@ -636,7 +656,12 @@ function capture(fromReady){
   if(!t0){ t0 = performance.now(); stopwatch(true); }
   const f=$('#flash'); f.classList.add('go'); requestAnimationFrame(()=>requestAnimationFrame(()=>f.classList.remove('go')));
   if(mode==='presisi'){
-    pieces.push({});
+    if(retakeIdx>=0){
+      const i=retakeIdx; pieces[i]={v:Math.random(), redo:true}; retakeIdx=-1; $('#camera').classList.remove('retaking');
+      toastMsg(`Potongan ${i+1} diganti · menjahit ulang…`); updateStack(); simFail=false; renderPieces();
+      setTimeout(startStitch, 500); return;
+    }
+    pieces.push({v:Math.random()});
     toastMsg(`Potongan ${pieces.length} tersimpan · ${pieces.length>=2?'lanjut atau tekan Jahit':'lanjut ke bagian berikutnya'}`);
     updateStack();
     setTimeout(startDetect, 500);
@@ -658,8 +683,8 @@ function updateStack(){
   st.classList.toggle('empty-stack', !n);
   st.innerHTML = n ? pages.slice(-2).map(p=>`<div class="s ${filter}"><div class="paper" style="padding:8%;gap:6%">${paperHTML(p.v)}</div></div>`).join('')+`<div class="count">${n}</div>` : '';
   if(mode==='presisi' && pieces.length){
-    $('#camDone').disabled = pieces.length<2;
-    $('#camDone').textContent = `Jahit (${pieces.length})`;
+    $('#camDone').disabled = pieces.length<2 || retakeIdx>=0;
+    $('#camDone').textContent = retakeIdx>=0 ? `Ganti ${retakeIdx+1}…` : `Jahit (${pieces.length})`;
     return;
   }
   $('#camDone').disabled = !n;
@@ -667,7 +692,7 @@ function updateStack(){
 }
 function renderPieces(){
   const n=pieces.length, slots=Math.min(6,Math.max(3,n+1));
-  $('#pieces').innerHTML = (n>5?`Potongan ${n} `:'Potongan ') + Array.from({length:slots},(_,i)=>`<i class="${i<n?'ok':''}"></i>`).join('')
+  $('#pieces').innerHTML = (n>5?`Potongan ${n} `:'Potongan ') + Array.from({length:slots},(_,i)=>`<i class="${i<n?'ok':''}" style="${i===retakeIdx?'outline:3px solid #7c3aed;background:#fff':''}"></i>`).join('')
     + `<label style="font-weight:500;font-size:10px;color:var(--muted);margin-left:6px"><input type="checkbox" ${simFail?'checked':''} onchange="simFail=this.checked">sim. gagal</label>`;
 }
 /* ---------- presisi: jahit ---------- */
@@ -680,9 +705,12 @@ function startStitch(){
   let k=0; const steps=[[35,'Mencocokkan titik di daerah tumpang tindih'],[65,'Meluruskan & menyamakan terang'],[90,'Mencari jalur sambungan di ruang kosong'],[100,'Selesai']];
   const iv=setInterval(()=>{
     if(fail && k===1){ clearInterval(iv);
-      $('#stitchTitle').textContent='Sambungan kurang yakin';
-      $('#stitchMsg').innerHTML=`<span class="err">Potongan ${n-1}–${n}: hanya 38 titik cocok (butuh ≥60).</span><br>Ulangi potongan ${n} dengan tumpang tindih lebih banyak.`;
-      $('#stitchBtns').style.display='flex'; return; }
+      // contoh nyata: sambungan di TENGAH yang gagal (bukan selalu yang terakhir)
+      const b = n>=3 ? Math.ceil(n/2)+1 : 2, a=b-1; failPair=[a,b]; retakeSel=b-1;
+      $('#stitchTitle').textContent='Potongan belum bisa disambung';
+      $('#stitchMsg').innerHTML=`Potongan <b>${b}</b> tidak nyambung dengan potongan <b>${a}</b> — bagian yang sama kurang banyak terlihat di keduanya.<br>
+        <span style="font-size:12px">Ketuk potongan yang ingin diulang (biasanya <b>${b}</b>). Potret lagi dengan tumpang tindih ±⅓ dengan potongan ${a}.</span>`;
+      renderStrip(); $('#pstrip').style.display='flex'; $('#stitchBtns').style.display='flex'; return; }
     $('#stitchBar').style.width=steps[k][0]+'%'; $('#stitchMsg').textContent=steps[k][1]; k++;
     if(k===steps.length){ clearInterval(iv); setTimeout(finishStitch,400); }
   },550);
@@ -694,8 +722,23 @@ function finishStitch(){
   if(!t0){ t0 = performance.now(); stopwatch(true); }
   setTimeout(()=>{ prevBeforeCrop='camera'; openCrop(pages.length-1, true); }, 200);
 }
-$('#stitchRetake').onclick=()=>{ pieces.pop(); $('#stitchOv').classList.remove('show'); updateStack(); startDetect(); toastMsg(`Ulangi potongan ${pieces.length+1}`); };
-$('#stitchCancel').onclick=()=>{ pieces=[]; $('#stitchOv').classList.remove('show'); updateStack(); startDetect(); toastMsg('Halaman dibatalkan'); };
+function renderStrip(){
+  const [a,b]=failPair;
+  $('#pstrip').innerHTML = pieces.map((_,i)=>{
+    const bad = i+1===a || i+1===b;
+    const link = i<pieces.length-1 ? `<span class="plink ${i+1===a?'bad':''}">${i+1===a?'✕':'✓'}</span>` : '';
+    return `<div class="pthumb ${bad?'bad':''} ${i===retakeSel?'sel':''}" data-i="${i}"><b>${i+1}</b></div>${link}`;
+  }).join('');
+  $('#stitchRetake').textContent=`Ulangi potongan ${retakeSel+1}`;
+}
+$('#pstrip').addEventListener('click',e=>{ const t=e.target.closest('.pthumb'); if(!t)return; retakeSel=+t.dataset.i; renderStrip(); });
+$('#stitchDetail').onclick=()=>toastMsg(`Detail: sambungan ${failPair[0]}–${failPair[1]} hanya 46 titik cocok (butuh ≥60)`);
+$('#stitchRetake').onclick=()=>{
+  retakeIdx=retakeSel; $('#stitchOv').classList.remove('show'); $('#pstrip').style.display='none';
+  $('#retakeBanner').textContent=`Mengganti potongan ${retakeIdx+1} dari ${pieces.length}` + (retakeIdx>0?` · sejajarkan dengan jejak potongan ${retakeIdx}`:' · bagian paling atas');
+  $('#camera').classList.add('retaking'); updateStack(); startDetect();
+};
+$('#stitchCancel').onclick=()=>{ pieces=[]; retakeIdx=-1; $('#camera').classList.remove('retaking'); $('#pstrip').style.display='none'; $('#stitchOv').classList.remove('show'); updateStack(); startDetect(); toastMsg('Halaman dibatalkan'); };
 $('#presisiOk').onclick=()=>{ $('#presisiInfo').classList.remove('show'); presisiTipShown=true; setTimeout(()=>$('#camera').classList.remove('landscape-tip'),1800); };
 $('#shutter').onclick = ()=>capture(false);
 $('#camDone').onclick = ()=>{ if(mode==='presisi' && pieces.length>=2) startStitch(); else show('review'); };
