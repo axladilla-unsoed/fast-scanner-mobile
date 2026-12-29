@@ -44,6 +44,11 @@ cv.Mat syntheticPage({int w = 2400, int h = 3400, int seed = 1}) {
   return (piece, mat3Mul(mat3FromCv(warp), shift));
 }
 
+/// Foto asli (lembar jawaban) tidak ikut repo publik; tes yang memakainya dilewati bila tidak ada.
+const _realDir = 'test/fixtures/presisi';
+final _skipReal =
+    File('$_realDir/p0.jpg').existsSync() ? false : 'foto asli tidak ada di $_realDir (privat, tidak ikut repo)';
+
 void main() {
   final page = syntheticPage();
   final rows = [(0, 1400), (950, 2350), (1900, 3400)]; // tumpang tindih ±32%
@@ -89,7 +94,7 @@ void main() {
     expect(r.fail!.reason, contains('2'));
   });
 
-  test('real pieces from the spike (handwritten folio) register with ≥100 inliers each', () {
+  test('real pieces from the spike (handwritten folio) register with ≥100 inliers each', skip: _skipReal, () {
     final gray = [
       for (final p in ['p0', 'p1', 'p2']) cv.imread('test/fixtures/presisi/$p.jpg', flags: cv.IMREAD_GRAYSCALE),
     ];
@@ -170,7 +175,7 @@ void main() {
     setUp(() => dir = Directory.systemTemp.createTempSync('fastscan_stitch_'));
     tearDown(() => dir.deleteSync(recursive: true));
 
-    test('spike pieces (sideways landscape shots) become one upright portrait page', () async {
+    test('spike pieces (sideways landscape shots) become one upright portrait page', skip: _skipReal, () async {
       final r = await stitchPieces(
           [for (final p in ['p0', 'p1', 'p2']) 'test/fixtures/presisi/$p.jpg'], '${dir.path}/page.jpg');
       expect(r, isA<StitchOk>());
