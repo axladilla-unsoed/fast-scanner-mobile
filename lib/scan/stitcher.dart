@@ -5,13 +5,19 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:opencv_dart/opencv_dart.dart' as cv;
 
+import 'cv_util.dart';
+
+export 'cv_util.dart' show matBytes;
+
 /// Mode Presisi: jahit 2 potongan dekat atau lebih satu halaman jadi satu gambar.
 /// Algoritma dari spike `spikes/stitching/stitch.py` (branch spike/stitching).
 
 const int kDetectEdge = 1600; // fitur dicari di salinan sisi 1600 px
 const double kLoweRatio = 0.75;
 const double kRansacPx = 3.0;
-const int kMinInliers = 100;
+/// Titik cocok minimum per sambungan. Data nyata: pasangan benar ≥ 93 (struk berisi jarang),
+/// pasangan tak berhubungan yang lolos cek bentuk ≤ ±24 → 60 memberi jarak aman ke dua arah.
+const int kMinInliers = 60;
 const int kStitchLongEdge = 7000;
 const double _kMinScale = 0.6, _kMaxScale = 1.6;
 
@@ -206,9 +212,9 @@ cv.Mat _small(cv.Mat m, int interp) =>
 /// cukup penguatan dari persentil 50/95 (didominasi kertas); tinta (p5) terlalu peka terhadap
 /// beda ketajaman antar potongan. Piksel jenuh (≥254, mis. tepi kosong) diabaikan.
 cv.Mat _matchTone(cv.Mat piece, cv.Mat ref, cv.Mat ov) {
-  final a = _small(cv.cvtColor(piece, cv.COLOR_BGR2GRAY), cv.INTER_AREA).data;
-  final b = _small(cv.cvtColor(ref, cv.COLOR_BGR2GRAY), cv.INTER_AREA).data;
-  final o = _small(ov, cv.INTER_NEAREST).data;
+  final a = matBytes(_small(cv.cvtColor(piece, cv.COLOR_BGR2GRAY), cv.INTER_AREA));
+  final b = matBytes(_small(cv.cvtColor(ref, cv.COLOR_BGR2GRAY), cv.INTER_AREA));
+  final o = matBytes(_small(ov, cv.INTER_NEAREST));
   final va = <int>[], vb = <int>[];
   for (var k = 0; k < o.length; k++) {
     if (o[k] != 0 && a[k] < 254 && b[k] < 254) {
@@ -230,7 +236,7 @@ cv.Mat _matchTone(cv.Mat piece, cv.Mat ref, cv.Mat ov) {
 cv.Mat _belowSeam(cv.Mat upper, cv.Mat lower, cv.Mat ov) {
   final o = _small(ov, cv.INTER_NEAREST);
   final w = o.cols, h = o.rows;
-  final od = o.data;
+  final od = matBytes(o);
   var x0 = w, x1 = -1, y0 = h, y1 = -1;
   for (var y = 0; y < h; y++) {
     for (var x = 0; x < w; x++) {
@@ -246,7 +252,7 @@ cv.Mat _belowSeam(cv.Mat upper, cv.Mat lower, cv.Mat ov) {
   if (x1 < x0) return full;
   final bw = x1 - x0 + 1, bh = y1 - y0 + 1;
   cv.Mat blurGray(cv.Mat m) => cv.gaussianBlur(_small(cv.cvtColor(m, cv.COLOR_BGR2GRAY), cv.INTER_AREA), (0, 0), 1.5);
-  final a = blurGray(upper).data, b = blurGray(lower).data;
+  final a = matBytes(blurGray(upper)), b = matBytes(blurGray(lower));
 
   // dynamic programming kiri → kanan, langkah ±1 baris
   final acc = Float64List(bw * bh);

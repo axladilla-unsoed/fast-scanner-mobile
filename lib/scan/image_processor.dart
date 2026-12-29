@@ -84,7 +84,7 @@ String pickSharpest(List<String> paths) {
 Quad? _detectOnPhoto(cv.Mat bgr) {
   final s = math.min(1.0, 1000 / math.max(bgr.cols, bgr.rows));
   final small = s < 1 ? cv.resize(bgr, ((bgr.cols * s).round(), (bgr.rows * s).round()), interpolation: cv.INTER_AREA) : bgr;
-  final q = findDocumentQuad(cv.cvtColor(small, cv.COLOR_BGR2GRAY));
+  final q = findDocumentQuad(cv.cvtColor(small, cv.COLOR_BGR2GRAY), chroma: chromaOf(small));
   return q?.scale(1 / s, 1 / s);
 }
 

@@ -135,9 +135,9 @@ Dasar: spike `spike/stitching` (commit 986fd16, `spikes/stitching/HASIL.md`): 3 
    dirantai ke potongan tengah. Komposisi tanpa campur: urut atas→bawah, sambungan = jalur biaya minimum
    (hindari tinta + selisih) di daerah tumpang tindih; nada potongan disamakan (linear persentil 5/50/95).
    Kanvas dibatasi sisi panjang 7000 px.
-6. **Tolak, jangan diam-diam simpan**: sambungan gagal bila inlier < 100, atau skala di luar 0.6–1.6, atau
+6. **Tolak, jangan diam-diam simpan**: sambungan gagal bila inlier < 60, atau skala di luar 0.6–1.6, atau
    sudut potongan hasil transformasi tidak cembung. Layar: "Sambungan kurang yakin — Potongan a–b: hanya N
-   titik cocok (butuh ≥100)" + [Ulangi potongan terakhir] [Batalkan halaman].
+   titik cocok (butuh ≥60; semula 100, diturunkan dari data struk 29 Des)" + [Ulangi potongan terakhir] [Batalkan halaman].
 7. Berhasil → halaman ditambahkan (rawPath = hasil jahitan) → layar "Atur tepi halaman N" (catatan
    "🧪 Hasil jahitan") → kembali ke kamera landscape untuk halaman berikutnya.
 8. Potongan yang belum dijahit dibuang (file dihapus) bila mode diganti atau Selesai/Batal ditekan; toast

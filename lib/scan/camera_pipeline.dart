@@ -71,7 +71,13 @@ class CameraFrameSource implements FrameSource {
       final y = im.planes.first;
       final bytes = Uint8List.fromList(y.bytes);
       final w = im.width, h = im.height, stride = y.bytesPerRow;
-      final res = await analyzeInIsolate(bytes, w, h, stride);
+      // bidang warna (U, V) membantu mengenali kertas di latar terang berwarna
+      final uv = im.planes.length >= 3 ? (im.planes[1], im.planes[2]) : null;
+      final res = await analyzeInIsolate(bytes, w, h, stride,
+          u: uv == null ? null : Uint8List.fromList(uv.$1.bytes),
+          v: uv == null ? null : Uint8List.fromList(uv.$2.bytes),
+          uvRowStride: uv?.$1.bytesPerRow ?? 0,
+          uvPixelStride: uv?.$1.bytesPerPixel ?? 1);
       if (_out.isClosed) return;
       _out.add(FrameReading(
         quad: res.quad == null ? null : _toUpright(res.quad!, w.toDouble(), h.toDouble()),
@@ -126,8 +132,9 @@ class CameraFrameSource implements FrameSource {
 }
 
 /// Top-level agar closure isolate hanya membawa argumen (bukan `this`).
-Future<FrameResult> analyzeInIsolate(Uint8List y, int w, int h, int stride) =>
-    Isolate.run(() => analyzeYuv(y, w, h, stride));
+Future<FrameResult> analyzeInIsolate(Uint8List y, int w, int h, int stride,
+        {Uint8List? u, Uint8List? v, int uvRowStride = 0, int uvPixelStride = 1}) =>
+    Isolate.run(() => analyzeYuv(y, w, h, stride, u: u, v: v, uvRowStride: uvRowStride, uvPixelStride: uvPixelStride));
 
 typedef PageProcessor = Future<String> Function({
   required String rawPath,

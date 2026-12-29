@@ -49,6 +49,9 @@ const _realDir = 'test/fixtures/presisi';
 final _skipReal =
     File('$_realDir/p0.jpg').existsSync() ? false : 'foto asli tidak ada di $_realDir (privat, tidak ikut repo)';
 
+final _skipReceipt =
+    File('test/fixtures/private/receipt_p0.png').existsSync() ? false : 'foto struk privat tidak ada';
+
 void main() {
   final page = syntheticPage();
   final rows = [(0, 1400), (950, 2350), (1900, 3400)]; // tumpang tindih ±32%
@@ -94,7 +97,7 @@ void main() {
     expect(r.fail!.reason, contains('2'));
   });
 
-  test('real pieces from the spike (handwritten folio) register with ≥100 inliers each', skip: _skipReal, () {
+  test('real pieces from the spike (handwritten folio) register with ≥kMinInliers each', skip: _skipReal, () {
     final gray = [
       for (final p in ['p0', 'p1', 'p2']) cv.imread('test/fixtures/presisi/$p.jpg', flags: cv.IMREAD_GRAYSCALE),
     ];
@@ -170,6 +173,16 @@ void main() {
     expect(out.image.rows, greaterThan(out.image.cols * 2));
   });
 
+  test('real receipt (sparse text on a bag) stitches: pair 2–3 has ±93 inliers', skip: _skipReceipt, () async {
+    final dir = Directory.systemTemp.createTempSync('fastscan_rc_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final r = await stitchPieces([for (final i in [0, 1, 2]) 'test/fixtures/private/receipt_p$i.png'], '${dir.path}/r.jpg');
+    expect(r, isA<StitchOk>(), reason: r is StitchFail ? r.reason : null);
+    final m = cv.imread((r as StitchOk).path);
+    // potongan 1600×718 bertumpuk ke bawah (latar tas ikut, dibuang saat Atur tepi)
+    expect(m.rows, greaterThan(718 * 1.5));
+  });
+
   group('stitchPieces (files)', () {
     late Directory dir;
     setUp(() => dir = Directory.systemTemp.createTempSync('fastscan_stitch_'));
@@ -193,5 +206,23 @@ void main() {
       expect(r, isA<StitchFail>());
       expect(File('${dir.path}/page.jpg').existsSync(), isFalse);
     });
+  });
+
+  // ---------- crash: SIGSEGV saat menjahit (Mat.data = view memori native) ----------
+  test('matBytes returns an owned copy that survives disposing the Mat', () {
+    final m = cv.Mat.zeros(64, 64, cv.MatType.CV_8UC1)..setTo(cv.Scalar.all(77));
+    final b = matBytes(m);
+    m.dispose();
+    for (var i = 0; i < 20; i++) {
+      cv.Mat.zeros(64, 64, cv.MatType.CV_8UC1).setTo(cv.Scalar.all(3)); // pakai ulang memori lama
+    }
+    expect(b.length, 64 * 64);
+    expect(b.every((v) => v == 77), isTrue);
+  });
+
+  test('stitcher never reads Mat.data directly (views can dangle after GC → SIGSEGV)', () {
+    final src = File('lib/scan/stitcher.dart').readAsStringSync();
+    final direct = RegExp(r'\)\.data\b|\b(?!m\b)\w+\.data\b').allMatches(src.replaceAll('matBytes', ''));
+    expect(direct.map((m) => m.group(0)).toList(), isEmpty);
   });
 }

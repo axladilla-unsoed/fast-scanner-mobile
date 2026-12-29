@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:opencv_dart/opencv_dart.dart' as cv;
@@ -62,4 +63,64 @@ cv.Mat realisticDoc({int w = 1280, int h = 960, double noise = 8, int seed = 1})
     }
   }
   return m;
+}
+
+enum Backdrop { dark, marble, fabric }
+
+/// Kertas putih netral (sedikit redup, ±225) pada latar yang menyulitkan:
+/// marble = terang kekuningan (luma ±205) + urat; fabric = anyaman kasar berkontras tinggi.
+cv.Mat docOn(Backdrop bd, {int w = 1280, int h = 960, int seed = 3}) {
+  final rnd = math.Random(seed);
+  final m = cv.Mat.zeros(h, w, cv.MatType.CV_8UC3);
+  final d = m.data;
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      final i = (y * w + x) * 3;
+      switch (bd) {
+        case Backdrop.dark:
+          d[i] = d[i + 1] = d[i + 2] = 55;
+        case Backdrop.marble:
+          final v = (math.sin(x * 0.013 + y * 0.021 + math.sin(y * 0.004) * 4) * 14).round();
+          d[i] = (172 + v).clamp(0, 255); // B
+          d[i + 1] = (205 + v).clamp(0, 255); // G
+          d[i + 2] = (226 + v).clamp(0, 255); // R
+        case Backdrop.fabric:
+          final weave = ((x ~/ 3) + (y ~/ 3)).isEven ? 45 : -45;
+          final v = 120 + weave + rnd.nextInt(30);
+          d[i] = (v - 15).clamp(0, 255);
+          d[i + 1] = v.clamp(0, 255);
+          d[i + 2] = (v + 10).clamp(0, 255);
+      }
+    }
+  }
+  final corners = syntheticCorners(w: w, h: h);
+  cv.Point p(Offset o) => cv.Point(o.dx.round(), o.dy.round());
+  cv.fillPoly(m, cv.VecVecPoint.fromList([corners.map(p).toList()]), cv.Scalar(226, 226, 226));
+  Offset lerp(Offset a, Offset b, double t) => Offset(a.dx + (b.dx - a.dx) * t, a.dy + (b.dy - a.dy) * t);
+  for (var i = 1; i < 14; i++) {
+    final t = i / 15;
+    final l = lerp(corners[0], corners[3], t), r = lerp(corners[1], corners[2], t);
+    cv.line(m, p(lerp(l, r, 0.12)), p(lerp(l, r, i.isEven ? 0.65 : 0.88)), cv.Scalar(30, 30, 30), thickness: 3);
+  }
+  return m;
+}
+
+/// Bidang Y, U, V (NV21: VU berselang, pixelStride 2) dari gambar BGR, seperti frame kamera Android.
+({Uint8List y, Uint8List u, Uint8List v}) toYuv420(cv.Mat bgr) {
+  final yuv = cv.cvtColor(bgr, cv.COLOR_BGR2YUV);
+  final w = bgr.cols, h = bgr.rows, src = Uint8List.fromList(yuv.data);
+  final y = Uint8List(w * h), vu = Uint8List(w * h ~/ 2);
+  for (var r = 0; r < h; r++) {
+    for (var c = 0; c < w; c++) {
+      final i = (r * w + c) * 3;
+      y[r * w + c] = src[i];
+      if (r.isEven && c.isEven) {
+        final k = (r ~/ 2) * w + c; // baris chroma = w byte (VU VU ...)
+        vu[k] = src[i + 2]; // V
+        vu[k + 1] = src[i + 1]; // U
+      }
+    }
+  }
+  // tampilan bidang seperti CameraImage: U mulai di byte 1, V di byte 0, pixelStride 2, rowStride w
+  return (y: y, u: Uint8List.sublistView(vu, 1), v: vu);
 }

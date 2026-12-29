@@ -298,7 +298,7 @@ void main() {
   });
 
   testWidgets('stitch failure: message, Ulangi potongan terakhir keeps 2, Batalkan halaman clears', (t) async {
-    stitchResult = (_) async => const StitchFail(2, 3, 38, 'hanya 38 titik cocok (butuh ≥100)');
+    stitchResult = (_) async => const StitchFail(2, 3, 38, 'hanya 38 titik cocok (butuh ≥60)');
     addTearDown(() => stitchResult = null);
     await pumpCamera(t, settings: presisi);
     for (var i = 0; i < 3; i++) {
@@ -308,7 +308,7 @@ void main() {
     await t.pump();
     await t.pump();
     expect(find.text('Sambungan kurang yakin'), findsOneWidget);
-    expect(find.text('Potongan 2–3: hanya 38 titik cocok (butuh ≥100)'), findsOneWidget);
+    expect(find.text('Potongan 2–3: hanya 38 titik cocok (butuh ≥60)'), findsOneWidget);
     await t.tap(find.text('Ulangi potongan terakhir'));
     await t.pump();
     expect(find.text('Sambungan kurang yakin'), findsNothing);

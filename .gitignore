@@ -50,3 +50,4 @@ app.*.map.json
 # Foto asli lembar jawaban untuk tes penjahit — privat, jangan dipublikasikan
 /test/fixtures/presisi/
 /spikes/
+/test/fixtures/private/

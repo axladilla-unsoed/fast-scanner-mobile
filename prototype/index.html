@@ -681,7 +681,7 @@ function startStitch(){
   const iv=setInterval(()=>{
     if(fail && k===1){ clearInterval(iv);
       $('#stitchTitle').textContent='Sambungan kurang yakin';
-      $('#stitchMsg').innerHTML=`<span class="err">Potongan ${n-1}–${n}: hanya 38 titik cocok (butuh ≥100).</span><br>Ulangi potongan ${n} dengan tumpang tindih lebih banyak.`;
+      $('#stitchMsg').innerHTML=`<span class="err">Potongan ${n-1}–${n}: hanya 38 titik cocok (butuh ≥60).</span><br>Ulangi potongan ${n} dengan tumpang tindih lebih banyak.`;
       $('#stitchBtns').style.display='flex'; return; }
     $('#stitchBar').style.width=steps[k][0]+'%'; $('#stitchMsg').textContent=steps[k][1]; k++;
     if(k===steps.length){ clearInterval(iv); setTimeout(finishStitch,400); }

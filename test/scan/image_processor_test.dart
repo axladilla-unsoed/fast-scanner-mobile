@@ -101,4 +101,11 @@ void main() {
     expect(a, isNot(b));
     expect(File(a).existsSync() && File(b).existsSync(), isTrue);
   });
+
+  test('auto crop finds the paper on a marble table (photo path uses color too)', () {
+    final p = writeRaw(docOn(Backdrop.marble));
+    final (w, h, q) = inspectPhoto(p);
+    expect(q, isNotNull);
+    expect(Quad.ordered(syntheticCorners()).shiftRatio(q!.scale(1280 / w, 960 / h)), lessThan(0.03));
+  });
 }
