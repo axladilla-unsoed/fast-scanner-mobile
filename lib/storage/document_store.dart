@@ -41,7 +41,40 @@ class DocumentStore {
     docs.sort((a, b) => b.created.compareTo(a.created));
     return docs;
   }
+
+  /// Hapus permanen. Berkas yang sudah tidak ada diabaikan.
+  Future<void> delete(List<SavedDoc> docs) async {
+    for (final d in docs) {
+      try {
+        File(d.path).deleteSync();
+      } catch (_) {}
+    }
+  }
+
+  /// Ganti nama (ekstensi tetap). Karakter terlarang → `_`.
+  /// Melempar [RenameError] bila kosong atau sudah dipakai dokumen lain.
+  Future<SavedDoc> rename(SavedDoc doc, String newBase) async {
+    final base = newBase.trim().replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    if (base.isEmpty) throw const RenameError('Nama tidak boleh kosong');
+    final dot = doc.name.lastIndexOf('.');
+    final ext = dot < 0 ? '' : doc.name.substring(dot);
+    final dir = doc.path.substring(0, doc.path.length - doc.name.length);
+    final target = '$dir$base$ext';
+    if (target == doc.path) return doc;
+    if (File(target).existsSync()) throw const RenameError('Nama sudah dipakai dokumen lain');
+    File(doc.path).renameSync(target);
+    return SavedDoc(path: target, pages: doc.pages, bytes: doc.bytes, created: doc.created);
+  }
 }
+
+class RenameError implements Exception {
+  const RenameError(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+int totalBytes(List<SavedDoc> docs) => docs.fold(0, (s, d) => s + d.bytes);
 
 final documentStoreProvider = Provider<DocumentStore>((_) => DocumentStore());
 
