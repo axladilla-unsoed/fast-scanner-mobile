@@ -121,12 +121,15 @@ Dasar: spike `spike/stitching` (commit 986fd16, `spikes/stitching/HASIL.md`): 3 
    Label EKSP tetap sampai pemilik menyatakan stabil.
 2. **Layar kamera landscape** selama Presisi aktif (orientasi dikunci); layar lain (Atur tepi, Halaman,
    Simpan) tetap tegak. Keluar dari kamera / ganti mode → orientasi tegak dipulihkan.
-3. Pertama kali memilih Presisi: lembar penjelasan (2–4 potongan dari dekat, tumpang tindih ±⅓, ±3× lebih
+3. Pertama kali memilih Presisi: lembar penjelasan (beberapa potongan dari dekat, minimal 2, tumpang tindih ±⅓, ±3× lebih
    lambat, bisa gagal → diminta ulang). Tombol "Mengerti"; tidak muncul lagi (diingat).
 4. **Potongan**: shutter seperti mode Manual (tepi tidak disyaratkan, tidak jepret sendiri, menunggu
    ✓Fokus ✓Diam, jepret beruntun 3 → tertajam). Bilah "Potongan ▣▢▢". Setelah potongan pertama, sepertiga
    bawah potongan sebelumnya tampil samar (±35%) di sepertiga atas pratinjau sebagai panduan tumpang tindih.
-   Tombol kanan menjadi **Jahit (n)**, aktif bila n ≥ 2; potongan ke-4 langsung dijahit.
+   Tombol kanan menjadi **Jahit (n)**, aktif bila n ≥ 2. **Jumlah potongan bebas** (keputusan pemilik):
+   tidak ada batas atas dan tidak ada jahit otomatis — dijahit hanya saat pengguna menekan Jahit.
+   Foto berwarna dibaca satu per satu saat penggabungan agar memori tidak tumbuh dengan jumlah potongan;
+   kanvas tetap maks. 7000 px (potongan sangat banyak → diperkecil, bukan crash).
 5. **Jahit** (on-device, isolate, foto mentah berwarna — difilter sekali setelah jadi):
    SIFT pada salinan sisi 1600 px → rasio Lowe 0.75 → homografi USAC_MAGSAC (3 px) antar potongan berurutan,
    dirantai ke potongan tengah. Komposisi tanpa campur: urut atas→bawah, sambungan = jalur biaya minimum

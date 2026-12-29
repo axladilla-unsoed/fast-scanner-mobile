@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:opencv_dart/opencv_dart.dart' as cv;
 
-/// Mode Presisi: jahit 2–4 potongan dekat satu halaman jadi satu gambar.
+/// Mode Presisi: jahit 2 potongan dekat atau lebih satu halaman jadi satu gambar.
 /// Algoritma dari spike `spikes/stitching/stitch.py` (branch spike/stitching).
 
 const int kDetectEdge = 1600; // fitur dicari di salinan sisi 1600 px
@@ -141,10 +141,15 @@ cv.Mat _cvMat3(Mat3 m) => cv.Mat.fromList(3, 3, cv.MatType.CV_64FC1, m);
 /// Kanvas diputar sehingga potongan pertama di atas; tiap piksel diambil dari SATU potongan
 /// (tanpa campur → tidak ada goresan ganda), sambungan lewat ruang kosong, nada disamakan.
 @visibleForTesting
-Composite composePieces(List<cv.Mat> color, List<Mat3> homs) {
-  final n = color.length;
+Composite composePieces(List<cv.Mat> color, List<Mat3> homs) =>
+    _compose([for (final c in color) (c.cols, c.rows)], (i) => color[i], homs);
+
+/// [sizes] (lebar, tinggi) tiap potongan; [load] membaca potongan berwarna saat dibutuhkan saja,
+/// sehingga hanya satu foto penuh di memori pada satu waktu (jumlah potongan bebas).
+Composite _compose(List<(int, int)> sizes, cv.Mat Function(int i) load, List<Mat3> homs) {
+  final n = sizes.length;
   List<(double, double)> cornersOf(int i, Mat3 H) {
-    final w = color[i].cols.toDouble(), h = color[i].rows.toDouble();
+    final w = sizes[i].$1.toDouble(), h = sizes[i].$2.toDouble();
     return projectPts(H, [(0, 0), (w, 0), (w, h), (0, h)]);
   }
 
@@ -177,8 +182,9 @@ Composite composePieces(List<cv.Mat> color, List<Mat3> homs) {
   final kernel = cv.getStructuringElement(cv.MORPH_RECT, (9, 9));
   for (final i in order) {
     final M = _cvMat3(mat3Mul(canvasFromRef, homs[i]));
-    var warped = cv.warpPerspective(color[i], M, (W, H), flags: cv.INTER_CUBIC, borderValue: cv.Scalar.all(255));
-    final ones = cv.Mat.zeros(color[i].rows, color[i].cols, cv.MatType.CV_8UC1)..setTo(cv.Scalar.all(255));
+    final src = load(i);
+    var warped = cv.warpPerspective(src, M, (W, H), flags: cv.INTER_CUBIC, borderValue: cv.Scalar.all(255));
+    final ones = cv.Mat.zeros(src.rows, src.cols, cv.MatType.CV_8UC1)..setTo(cv.Scalar.all(255));
     final m = cv.erode(cv.warpPerspective(ones, M, (W, H), flags: cv.INTER_NEAREST), kernel); // buang tepi interpolasi
     final ov = cv.bitwiseAND(have, m);
     var take = cv.bitwiseAND(m, cv.bitwiseNOT(have));
@@ -300,10 +306,13 @@ cv.Mat _belowSeam(cv.Mat upper, cv.Mat lower, cv.Mat ov) {
 
 /// Jahit berkas potongan [paths] (urutan jepret) → JPEG di [outPath].
 Future<StitchResult> stitchPieces(List<String> paths, String outPath) async {
-  final color = [for (final p in paths) cv.imread(p)]; // orientasi EXIF diterapkan
-  final reg = registerPieces([for (final c in color) cv.cvtColor(c, cv.COLOR_BGR2GRAY)]);
+  // abu-abu untuk pencocokan; warna dibaca ulang satu per satu saat menempel (hemat memori)
+  final gray = [for (final p in paths) cv.imread(p, flags: cv.IMREAD_GRAYSCALE)]; // EXIF diterapkan
+  final reg = registerPieces(gray);
   if (reg.fail != null) return reg.fail!;
-  final out = composePieces(color, reg.homs!);
+  final sizes = [for (final g in gray) (g.cols, g.rows)];
+  gray.clear();
+  final out = _compose(sizes, (i) => cv.imread(paths[i]), reg.homs!);
   cv.imwrite(outPath, out.image, params: cv.VecI32.fromList([cv.IMWRITE_JPEG_QUALITY, 90]));
   return StitchOk(outPath, reg.inliers);
 }

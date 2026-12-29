@@ -267,17 +267,21 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('4th piece stitches by itself → stitched page, Atur tepi in portrait, back to landscape', (t) async {
+  testWidgets('no auto-stitch: 5 pieces wait for Jahit (5) → stitched page, Atur tepi portrait, back landscape', (t) async {
     final done = Completer<StitchResult>();
     stitchResult = (_) => done.future;
     addTearDown(() => stitchResult = null);
     await pumpCamera(t, settings: presisi);
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < 5; i++) {
       await piece(t);
     }
-    expect(stitched.single, ['/raw/0.jpg', '/raw/1.jpg', '/raw/2.jpg', '/raw/3.jpg']);
-    expect(find.text('Menjahit 4 potongan…'), findsOneWidget);
-    done.complete(const StitchOk('/tmp/fastscan_test/stitch.jpg', [300, 300, 300]));
+    expect(stitched, isEmpty); // tidak menjahit sendiri
+    expect(doneText(t), 'Jahit (5)');
+    await t.tap(find.byKey(const Key('done')));
+    await t.pump();
+    expect(stitched.single, ['/raw/0.jpg', '/raw/1.jpg', '/raw/2.jpg', '/raw/3.jpg', '/raw/4.jpg']);
+    expect(find.text('Menjahit 5 potongan…'), findsOneWidget);
+    done.complete(const StitchOk('/tmp/fastscan_test/stitch.jpg', [300, 300, 300, 300]));
     await t.pumpAndSettle();
     final page = c.read(scanSessionProvider).pages.single;
     expect(page.stitched, isTrue);

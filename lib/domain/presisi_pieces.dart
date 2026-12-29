@@ -1,14 +1,13 @@
 import 'dart:io';
 
 /// Potongan Mode Presisi yang belum dijahit (foto mentah, urutan jepret).
+/// Tanpa batas atas: pengguna menekan Jahit bila sudah cukup.
 class PresisiPieces {
-  static const int max = 4;
   final _paths = <String>[];
 
   List<String> get paths => List.unmodifiable(_paths);
   int get count => _paths.length;
   bool get canStitch => _paths.length >= 2;
-  bool get isFull => _paths.length >= max;
 
   void add(String path) => _paths.add(path);
 

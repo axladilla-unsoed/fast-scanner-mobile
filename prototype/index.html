@@ -309,7 +309,7 @@
     </div>
     <div class="info-sheet" id="presisiInfo">
       <h4>🧪 Mode Presisi (eksperimen)</h4>
-      Satu halaman dipotret <b>2–4 potongan dari dekat</b> lalu dijahit → detail ±400 DPI (biasa ±257).<br>
+      Satu halaman dipotret <b>beberapa potongan dari dekat</b> (minimal 2, sebanyak yang perlu — tekan Jahit bila selesai) lalu dijahit → detail ±400 DPI (biasa ±257).<br>
       • Layar kamera <b>mendatar</b> — pegang HP mendatar di atas halaman, mulai dari bagian <b>atas</b>.<br>
       • Tiap potongan harus <b>tumpang tindih ±⅓</b> dengan sebelumnya (ikuti jejak ungu).<br>
       • Lebih lambat ±3× dan kadang gagal menjahit — aplikasi akan minta ulang, bukan menyimpan hasil jelek.
@@ -415,7 +415,7 @@
     <li data-s="home">Daftar dokumen → tombol <b>Scan</b></li>
     <li data-s="camera">Kamera: garis <b style="color:#f59e0b">kuning</b> = tepi ketemu, sedang fokus. Berubah <b style="color:#12b76a">hijau</b> hanya jika ✓Tepi ✓Fokus ✓Diam dan ketajaman melewati garis ambang → baru dijepret. Shutter manual pun menunggu tajam (tidak pernah menyimpan foto buram).</li>
     <li data-s="camera"><b>Mode Manual</b> (folio / halaman bersambung): dekatkan kamera ke satu halaman, tepi tidak perlu terlihat semua. Tekan shutter → tetap menunggu ✓Fokus ✓Diam → layar <b>Atur tepi</b> langsung terbuka.</li>
-    <li data-s="camera"><b>Mode Presisi 🧪</b> (eksperimen): layar kamera berubah <b>landscape</b> (di app dikunci mendatar; kembali tegak di Atur tepi), potret 2–4 potongan dari atas ke bawah dengan tumpang tindih ±⅓ (jejak ungu = tepi bawah potongan sebelumnya) → <b>Jahit</b> → Atur tepi. Centang "simulasikan gagal" untuk melihat alur saat sambungan kurang yakin.</li>
+    <li data-s="camera"><b>Mode Presisi 🧪</b> (eksperimen): layar kamera berubah <b>landscape</b> (di app dikunci mendatar; kembali tegak di Atur tepi), potret potongan dari atas ke bawah sebanyak yang perlu dengan tumpang tindih ±⅓ (jejak ungu = tepi bawah potongan sebelumnya) → <b>Jahit</b> → Atur tepi. Centang "simulasikan gagal" untuk melihat alur saat sambungan kurang yakin.</li>
     <li data-s="crop">Atur tepi: seret 4 titik (di folio: titik di sisi lipatan) → <b>Simpan tepi</b> → kembali ke kamera untuk halaman berikutnya. Di mode Otomatis langkah ini opsional (tap tumpukan kiri bawah).</li>
     <li data-s="review">Halaman: <b>seret kartu</b> untuk ubah urutan, ⟳ rotasi 90°, 🗑 hapus, + tambah halaman. Pilih filter.</li>
     <li data-s="done">Simpan: PDF/JPG, A4/F4, <b>Kualitas</b> Hemat 150 / Standar 200 / Tinggi 300 DPI (diingat), nama file otomatis → Bagikan. Jika foto kurang detail untuk DPI yang dipilih, gambar tidak diperbesar dan muncul catatan.</li>
@@ -544,7 +544,6 @@ function capture(fromReady){
     pieces.push({});
     toastMsg(`Potongan ${pieces.length} tersimpan · ${pieces.length>=2?'lanjut atau tekan Jahit':'lanjut ke bagian berikutnya'}`);
     updateStack();
-    if(pieces.length>=4){ setTimeout(startStitch, 400); return; }
     setTimeout(startDetect, 500);
     return;
   }
@@ -572,8 +571,8 @@ function updateStack(){
   $('#camDone').textContent = n ? `Selesai (${n})` : 'Selesai';
 }
 function renderPieces(){
-  const n=pieces.length, slots=Math.max(3,n+1>4?4:n+1);
-  $('#pieces').innerHTML = 'Potongan ' + Array.from({length:Math.min(4,slots)},(_,i)=>`<i class="${i<n?'ok':''}"></i>`).join('')
+  const n=pieces.length, slots=Math.min(6,Math.max(3,n+1));
+  $('#pieces').innerHTML = (n>5?`Potongan ${n} `:'Potongan ') + Array.from({length:slots},(_,i)=>`<i class="${i<n?'ok':''}"></i>`).join('')
     + `<label style="font-weight:500;font-size:10px;color:var(--muted);margin-left:6px"><input type="checkbox" ${simFail?'checked':''} onchange="simFail=this.checked">sim. gagal</label>`;
 }
 /* ---------- presisi: jahit ---------- */

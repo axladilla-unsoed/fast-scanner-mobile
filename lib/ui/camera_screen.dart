@@ -113,7 +113,6 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
         _pieces.add(raw);
         _showToast('Potongan ${_pieces.count} tersimpan · '
             '${_pieces.canStitch ? 'lanjut atau tekan Jahit' : 'geser ke bagian berikutnya'}');
-        if (_pieces.isFull) unawaited(_stitch());
         return;
       }
       Directory(dir).createSync(recursive: true);
@@ -154,7 +153,7 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
     if (m == CaptureMode.presisi) {
       _orient.landscape();
       setState(() => _info = !ref.read(settingsProvider).presisiInfoSeen);
-      return _showToast('Mode Presisi 🧪 · potret 2–4 potongan, mulai dari atas');
+      return _showToast('Mode Presisi 🧪 · potret potongan dari atas, tekan Jahit bila selesai');
     }
     _showToast(m == CaptureMode.manual
         ? 'Mode Manual · tekan shutter, lalu atur tepi'
@@ -369,7 +368,7 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
             GestureDetector(
               key: const Key('shutter'),
               onTap: () {
-                if (busy || _info || _pieces.isFull) return;
+                if (busy || _info) return;
                 _gate.requestManual();
                 if (!ok) _showToast('Shutter ditekan · menjepret begitu gambar tajam');
                 setState(() {});
@@ -408,9 +407,11 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
           _Sheet(
             key: const Key('presisiInfo'),
             title: '🧪 Mode Presisi (eksperimen)',
-            body: 'Satu halaman dipotret 2–4 potongan dari dekat lalu dijahit → detail ±400 DPI (biasa ±257).\n'
+            body: 'Satu halaman dipotret beberapa potongan dari dekat (minimal 2, sebanyak yang Anda perlukan) '
+                'lalu dijahit → detail ±400 DPI dengan 3 potongan (biasa ±257).\n'
                 '• Pegang HP mendatar di atas halaman, mulai dari bagian atas.\n'
                 '• Tiap potongan tumpang tindih ±⅓ dengan sebelumnya (ikuti jejak ungu).\n'
+                '• Tekan Jahit bila semua bagian sudah terpotret.\n'
                 '• ±3× lebih lambat dan kadang gagal menjahit — aplikasi meminta ulang, bukan menyimpan hasil jelek.',
             actions: [
               FilledButton(
@@ -504,13 +505,14 @@ class _PiecesBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final slots = (count + 1).clamp(3, PresisiPieces.max);
+    final slots = (count + 1).clamp(3, 6); // kotak terakhir = potongan berikutnya
     return Container(
       key: const Key('pieces'),
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
       decoration: BoxDecoration(color: const Color(0xF0FFFFFF), borderRadius: BorderRadius.circular(12)),
       child: Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [
-        const Text('Potongan', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.text)),
+        Text(count > 5 ? 'Potongan $count' : 'Potongan',
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.text)),
         for (var i = 0; i < slots; i++)
           Container(
             width: 18,

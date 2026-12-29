@@ -155,6 +155,16 @@ void main() {
     expect(long, greaterThan(6500));
   });
 
+  test('six pieces (long page) stitch; canvas still capped at kStitchLongEdge', () {
+    final tall = syntheticPage(w: 2400, h: 7800, seed: 7);
+    final cs = [for (var i = 0; i < 6; i++) cut(tall, i * 1200, i * 1200 + 1800, seed: i)];
+    final r = registerPieces([for (final c in cs) c.$1]);
+    expect(r.fail, isNull, reason: r.fail?.reason);
+    final out = composePieces([for (final c in cs) color(c.$1)], r.homs!);
+    expect(math.max(out.image.cols, out.image.rows), lessThanOrEqualTo(kStitchLongEdge));
+    expect(out.image.rows, greaterThan(out.image.cols * 2));
+  });
+
   group('stitchPieces (files)', () {
     late Directory dir;
     setUp(() => dir = Directory.systemTemp.createTempSync('fastscan_stitch_'));

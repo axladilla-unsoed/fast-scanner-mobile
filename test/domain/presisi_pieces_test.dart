@@ -10,19 +10,18 @@ void main() {
 
   String file(String n) => (File('${dir.path}/$n.jpg')..writeAsBytesSync([1, 2, 3])).path;
 
-  test('canStitch from 2 pieces, isFull at 4', () {
+  test('canStitch from 2 pieces, no upper limit', () {
     final p = PresisiPieces();
     expect(p.canStitch, isFalse);
     p.add(file('a'));
     expect(p.canStitch, isFalse);
     p.add(file('b'));
     expect(p.canStitch, isTrue);
-    expect(p.isFull, isFalse);
-    p
-      ..add(file('c'))
-      ..add(file('d'));
-    expect(p.isFull, isTrue);
-    expect(p.count, 4);
+    for (final n in ['c', 'd', 'e', 'f', 'g']) {
+      p.add(file(n));
+    }
+    expect(p.count, 7);
+    expect(p.canStitch, isTrue);
   });
 
   test('removeLast deletes only the last file', () {
