@@ -148,7 +148,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       },
       child: Scaffold(
         appBar: sel == null
-            ? AppBar(title: const Text('FastScan'))
+            ? AppBar(
+                title: Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [
+                  Image.asset('assets/branding/logo_mark.png', key: const Key('appLogo'), width: 34, height: 34),
+                  const Text('FastScan'),
+                ]),
+              )
             : AppBar(
                 leading: IconButton(
                     key: const Key('selCancel'), icon: const Icon(Icons.close), onPressed: () => setState(() => _sel = null)),

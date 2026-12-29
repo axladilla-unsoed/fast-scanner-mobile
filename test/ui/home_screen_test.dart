@@ -16,6 +16,7 @@ void main() {
     ));
     await t.pumpAndSettle();
     expect(find.text('FastScan'), findsOneWidget);
+    expect(find.byKey(const Key('appLogo')), findsOneWidget);
     expect(find.text('Belum ada dokumen.'), findsOneWidget);
     expect(find.widgetWithText(FloatingActionButton, 'Scan'), findsOneWidget);
   });
