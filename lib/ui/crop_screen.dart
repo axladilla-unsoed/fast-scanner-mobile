@@ -64,6 +64,11 @@ class _CropScreenState extends ConsumerState<CropScreen> {
       outDir: dir,
     );
     ref.read(scanSessionProvider.notifier).replace(page.copyWith(quad: q, processedPath: out));
+    if (page.processedPath != out && page.processedPath != page.rawPath) {
+      try {
+        File(page.processedPath).deleteSync(); // halaman lama tidak dipakai lagi
+      } catch (_) {}
+    }
     if (mounted) Navigator.of(context).maybePop();
   }
 

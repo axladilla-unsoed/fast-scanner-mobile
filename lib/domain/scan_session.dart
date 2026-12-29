@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../storage/document_saver.dart' show deleteSessionFiles;
+
 import 'quad.dart';
 import 'scan_page.dart';
 
@@ -48,7 +50,11 @@ class ScanSessionNotifier extends Notifier<ScanSession> {
 
   void setFilter(PageFilter f) => state = state.copyWith(filter: f);
 
-  void reset() => state = const ScanSession();
+  /// Mulai sesi baru; berkas halaman yang belum disimpan ikut dihapus.
+  void reset() {
+    deleteSessionFiles(state.pages);
+    state = const ScanSession();
+  }
 
   void _update(String id, ScanPage Function(ScanPage) fn) =>
       state = state.copyWith(pages: [for (final p in state.pages) p.id == id ? fn(p) : p]);

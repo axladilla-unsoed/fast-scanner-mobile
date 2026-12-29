@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:fastscan/domain/quad.dart';
@@ -93,5 +94,31 @@ void main() {
     expect(q.tl.dx, closeTo(60, 0.5)); // 6% × 1000
     expect(q.tl.dy, closeTo(70, 0.5)); // 5% × 1400
     expect(q.br.dx, closeTo(940, 0.5));
+  });
+
+  testWidgets('saving the crop deletes the previous processed image (no leftover files)', (t) async {
+    final dir = Directory.systemTemp.createTempSync('fastscan_crop_old_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final old = File('${dir.path}/old.jpg')..writeAsBytesSync([1]);
+    final raw = File('${dir.path}/raw.jpg')..writeAsBytesSync([1]);
+    c = ProviderContainer(overrides: [
+      photoInfoProvider.overrideWith((ref, path) async => PhotoInfo(const Size(1000, 1400), detected)),
+      sessionDirProvider.overrideWithValue(dir.path),
+      pageProcessorProvider.overrideWithValue(
+          ({required String rawPath, required Quad? quad, required PageFilter filter, required String outDir}) async =>
+              '${dir.path}/new.jpg'),
+    ]);
+    c.read(scanSessionProvider.notifier)
+        .add(ScanPage(id: 'a', rawPath: raw.path, processedPath: old.path, quad: null));
+    await t.binding.setSurfaceSize(const Size(500, 900));
+    await t.pumpWidget(UncontrolledProviderScope(
+      container: c,
+      child: MaterialApp(theme: buildAppTheme(), home: const CropScreen(pageId: 'a')),
+    ));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Simpan tepi'));
+    await t.pumpAndSettle();
+    expect(old.existsSync(), isFalse);
+    expect(raw.existsSync(), isTrue); // foto mentah tetap (untuk atur tepi lagi)
   });
 }

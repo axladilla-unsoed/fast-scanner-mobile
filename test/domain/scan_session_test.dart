@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:fastscan/domain/quad.dart';
@@ -69,5 +70,16 @@ void main() {
     n().reset();
     expect(c.read(scanSessionProvider).pages, isEmpty);
     expect(c.read(scanSessionProvider).filter, PageFilter.document);
+  });
+
+  test('reset deletes the files of pages that were never saved', () {
+    final dir = Directory.systemTemp.createTempSync('fastscan_reset_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final raw = File('${dir.path}/raw.jpg')..writeAsBytesSync([1]);
+    final pro = File('${dir.path}/pro.jpg')..writeAsBytesSync([1]);
+    c.read(scanSessionProvider.notifier).add(ScanPage(id: 'x', rawPath: raw.path, processedPath: pro.path, quad: _q));
+    c.read(scanSessionProvider.notifier).reset();
+    expect(c.read(scanSessionProvider).pages, isEmpty);
+    expect(raw.existsSync() || pro.existsSync(), isFalse);
   });
 }
