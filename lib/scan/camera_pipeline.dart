@@ -26,6 +26,12 @@ abstract class FrameSource {
   Widget preview();
   Future<String> takePicture();
   Future<void> setTorch(bool on);
+
+  /// Aplikasi ke latar belakang: lepas kamera (permukaan layar bisa hilang → crash bila tetap dipakai).
+  Future<void> pause();
+
+  /// Aplikasi kembali: buka kamera lagi; [readings] tetap stream yang sama.
+  Future<void> resume();
   Future<void> dispose();
 }
 
@@ -40,6 +46,32 @@ class CameraFrameSource implements FrameSource {
 
   @override
   Future<void> init() async {
+    await _open();
+    _clock.start();
+    _accel = userAccelerometerEventStream(samplingPeriod: SensorInterval.gameInterval).listen((e) {
+      final now = _clock.elapsedMilliseconds;
+      _motionWindow.add((now, math.sqrt(e.x * e.x + e.y * e.y + e.z * e.z)));
+      _motionWindow.removeWhere((m) => now - m.$1 > 300);
+    });
+  }
+
+  @override
+  Future<void> pause() async {
+    final c = _c;
+    _c = null;
+    if (c == null) return;
+    try {
+      if (c.value.isStreamingImages) await c.stopImageStream();
+    } catch (_) {}
+    await c.dispose();
+  }
+
+  @override
+  Future<void> resume() async {
+    if (_c == null && !_out.isClosed) await _open();
+  }
+
+  Future<void> _open() async {
     final cams = await availableCameras();
     final back = cams.firstWhere((c) => c.lensDirection == CameraLensDirection.back, orElse: () => cams.first);
     _sensor = back.sensorOrientation;
@@ -52,12 +84,6 @@ class CameraFrameSource implements FrameSource {
     try {
       await c.setFocusPoint(const Offset(0.5, 0.5));
     } catch (_) {/* tidak semua perangkat mendukung titik fokus */}
-    _clock.start();
-    _accel = userAccelerometerEventStream(samplingPeriod: SensorInterval.gameInterval).listen((e) {
-      final now = _clock.elapsedMilliseconds;
-      _motionWindow.add((now, math.sqrt(e.x * e.x + e.y * e.y + e.z * e.z)));
-      _motionWindow.removeWhere((m) => now - m.$1 > 300);
-    });
     await c.startImageStream(_onImage);
   }
 
@@ -113,7 +139,11 @@ class CameraFrameSource implements FrameSource {
   Widget preview() => _c == null ? const SizedBox() : CameraPreview(_c!);
 
   @override
-  Future<String> takePicture() async => (await _c!.takePicture()).path;
+  Future<String> takePicture() async {
+    final c = _c;
+    if (c == null) throw StateError('kamera sedang dilepas');
+    return (await c.takePicture()).path;
+  }
 
   @override
   Future<void> setTorch(bool on) async => _c?.setFlashMode(on ? FlashMode.torch : FlashMode.off);

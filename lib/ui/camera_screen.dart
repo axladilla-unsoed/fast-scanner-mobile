@@ -26,7 +26,7 @@ class CameraScreen extends ConsumerStatefulWidget {
 
 const _calibrate = bool.fromEnvironment('CALIBRATE');
 
-class _CameraScreenState extends ConsumerState<CameraScreen> {
+class _CameraScreenState extends ConsumerState<CameraScreen> with WidgetsBindingObserver {
   FrameReading? _last;
   int _n = 0;
   late final FrameSource _src;
@@ -48,6 +48,10 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
   bool _info = false; // lembar penjelasan
   int _stitchingN = 0; // >0 = sedang menjahit
   StitchFail? _fail;
+  int _retakeSel = 0; // potongan yang dipilih di layar gagal
+  int? _retakeIdx; // sedang mengganti potongan ini (jepretan berikut menggantikannya)
+  bool _detail = false;
+  bool _camPaused = false;
   bool get _presisi => _gate.mode == CaptureMode.presisi;
 
   @override
@@ -56,6 +60,7 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
     _src = ref.read(frameSourceProvider);
     _gate = ref.read(captureGateFactoryProvider)()..setMode(ref.read(settingsProvider).mode);
     _orient = ref.read(orientationLockProvider);
+    WidgetsBinding.instance.addObserver(this);
     if (_presisi) {
       _orient.landscape();
       _info = !ref.read(settingsProvider).presisiInfoSeen;
@@ -73,6 +78,30 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
       if (mounted) setState(() => _ready = true);
     } catch (e) {
       if (mounted) setState(() => _error = 'Kamera tidak bisa dibuka: $e');
+    }
+  }
+
+  /// Aplikasi ke latar belakang → lepas kamera; kembali → buka lagi (tanpa ini engine bisa
+  /// menggambar ke permukaan yang sudah hilang → crash saat kembali ke aplikasi).
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.inactive || AppLifecycleState.hidden || AppLifecycleState.paused:
+        if (_camPaused || !_ready) return;
+        _camPaused = true;
+        setState(() {});
+        _src.pause();
+      case AppLifecycleState.resumed:
+        if (!_camPaused) return;
+        _src.resume().then((_) {
+          if (!mounted) return;
+          setState(() => _camPaused = false);
+          if (_presisi) _orient.landscape();
+        }, onError: (Object e) {
+          if (mounted) setState(() => _error = 'Kamera tidak bisa dibuka lagi. Tutup lalu buka FastScan.');
+        });
+      case AppLifecycleState.detached:
+        break;
     }
   }
 
@@ -109,6 +138,14 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
       final shots = <String>[for (var i = 0; i < burst; i++) await _src.takePicture()];
       _gate.didCapture();
       final raw = shots.length == 1 ? shots.first : await pick(shots);
+      if (presisi && _retakeIdx != null) {
+        final i = _retakeIdx!;
+        _pieces.replaceAt(i, raw);
+        setState(() => _retakeIdx = null);
+        _showToast('Potongan ${i + 1} diganti · menjahit ulang…');
+        unawaited(_stitch());
+        return;
+      }
       if (presisi) {
         _pieces.add(raw);
         _showToast('Potongan ${_pieces.count} tersimpan · '
@@ -178,16 +215,20 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
       } catch (_) {}
       r = await ref.read(stitcherProvider)(_pieces.paths, out);
     } catch (e) {
-      r = StitchFail(1, n, 0, 'gagal menjahit: $e');
+      final mem = e is OutOfMemoryError || '$e'.toLowerCase().contains('memory');
+      r = StitchFail(1, n, 0, '$e', kind: mem ? StitchFailKind.memory : StitchFailKind.unknown);
     }
     // ignore: avoid_print
-    print('FASTSCAN_STITCH ms=${sw.elapsedMilliseconds} n=$n ${r is StitchOk ? 'ok inliers=${r.inliers}' : 'fail'}');
+    print('FASTSCAN_STITCH ms=${sw.elapsedMilliseconds} n=$n ${r is StitchOk ? 'ok inliers=${r.inliers}' : 'fail'}'
+        '${r is StitchFail ? ' pair=${r.pairA}-${r.pairB} kind=${r.kind.name} reason="${r.reason}"' : ''}');
     if (!mounted) return;
     if (r is StitchFail) {
       final fail = r;
       return setState(() {
         _stitchingN = 0;
         _fail = fail;
+        _detail = false;
+        _retakeSel = (fail.pairB - 1).clamp(0, _pieces.count - 1);
       });
     }
     final ok = r as StitchOk;
@@ -222,8 +263,94 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
     widget.onDone();
   }
 
+  /// Pesan gagal jahit dalam bahasa awam + deretan potongan (yang bermasalah ditandai).
+  Widget _failSheet(StitchFail f) {
+    final pair = f.kind == StitchFailKind.overlap || f.kind == StitchFailKind.shape;
+    final (title, body) = switch (f.kind) {
+      StitchFailKind.overlap => (
+          'Potongan belum bisa disambung',
+          'Potongan ${f.pairB} tidak nyambung dengan potongan ${f.pairA} — bagian yang sama kurang banyak '
+              'terlihat di keduanya.'
+        ),
+      StitchFailKind.shape => (
+          'Potongan belum bisa disambung',
+          'Potongan ${f.pairB} terlihat miring atau terlalu jauh dibanding potongan ${f.pairA}.'
+        ),
+      StitchFailKind.memory => ('HP kehabisan memori', 'HP kehabisan memori untuk menjahit sebanyak ini.'),
+      StitchFailKind.unreadable => (
+          'Foto potongan tidak terbaca',
+          'Foto potongan ${f.pairB} tidak bisa dibaca. Potret ulang potongan itu.'
+        ),
+      StitchFailKind.unknown => ('Terjadi kesalahan tak terduga saat menjahit', 'Potongan Anda masih tersimpan.'),
+    };
+    final canRetake = pair || f.kind == StitchFailKind.unreadable;
+    return _Sheet(
+      title: title,
+      body: body,
+      note: canRetake
+          ? 'Ketuk potongan yang ingin diulang (biasanya ${f.pairB}). Potret lagi dengan tumpang tindih ±⅓.'
+          : null,
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        if (canRetake)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 4, children: [
+              for (var i = 0; i < _pieces.count; i++) ...[
+                _PieceThumb(
+                  key: Key('pieceThumb_$i'),
+                  index: i,
+                  path: _pieces.paths[i],
+                  bad: pair ? (i + 1 == f.pairA || i + 1 == f.pairB) : i + 1 == f.pairB,
+                  selected: i == _retakeSel,
+                  onTap: () => setState(() => _retakeSel = i),
+                ),
+                if (i < _pieces.count - 1)
+                  Text(pair && i + 1 == f.pairA ? '✕' : '✓',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: pair && i + 1 == f.pairA ? AppColors.danger : AppColors.ok)),
+              ],
+            ]),
+          ),
+        if (_detail)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text('Detail: sambungan ${f.pairA}–${f.pairB}, ${f.reason}',
+                style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+          ),
+      ]),
+      actions: [
+        TextButton(
+          onPressed: () => setState(() {
+            _pieces.discardAll();
+            _fail = null;
+          }),
+          child: const Text('Batalkan halaman'),
+        ),
+        if (!_detail) TextButton(onPressed: () => setState(() => _detail = true), child: const Text('Detail')),
+        if (canRetake)
+          FilledButton(
+            onPressed: () => setState(() {
+              _retakeIdx = _retakeSel;
+              _fail = null;
+            }),
+            child: Text('Ulangi potongan ${_retakeSel + 1}'),
+          )
+        else
+          FilledButton(
+            onPressed: () {
+              setState(() => _fail = null);
+              _stitch();
+            },
+            child: const Text('Coba lagi'),
+          ),
+      ],
+    );
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pieces.discardAll();
     if (_presisi) _orient.portrait();
     _sub?.cancel();
@@ -235,6 +362,10 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
   String _hintText(GateState? s) {
     if (s == null) return 'Menyiapkan kamera…';
     if (_gate.manualPending && !s.ready) return 'Menunggu tajam untuk jepret…';
+    if (_retakeIdx != null) {
+      return 'Mengganti potongan ${_retakeIdx! + 1} dari ${_pieces.count}'
+          '${_retakeIdx! > 0 ? ' · sejajarkan dengan jejak potongan $_retakeIdx' : ' · bagian paling atas'}';
+    }
     if (_presisi && s.hint == GateHint.focusing) {
       return _pieces.count == 0
           ? 'Potongan 1 · bagian atas halaman'
@@ -264,7 +395,8 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
     final up = _src.uprightSize;
     final pv = land ? Size(up.height, up.width) : up; // pratinjau mendatar saat landscape
     final jahit = _presisi && _pieces.count > 0;
-    final busy = _stitchingN > 0 || _fail != null;
+    final busy = _stitchingN > 0 || _fail != null || _camPaused;
+    final ghostIdx = _retakeIdx == null ? _pieces.count - 1 : _retakeIdx! - 1;
 
     final viewer = Stack(fit: StackFit.expand, children: [
             if (_error != null)
@@ -272,7 +404,7 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
                 padding: const EdgeInsets.all(24),
                 child: Text(_error!, style: const TextStyle(color: Colors.white), textAlign: TextAlign.center),
               ))
-            else if (_ready)
+            else if (_ready && !_camPaused)
               ClipRect(
                 child: FittedBox(
                   fit: BoxFit.cover,
@@ -292,7 +424,7 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
                   ),
                 ),
               ),
-            if (_presisi && _pieces.count > 0) _Ghost(key: const Key('ghost'), path: _pieces.paths.last),
+            if (_presisi && ghostIdx >= 0) _Ghost(key: const Key('ghost'), path: _pieces.paths[ghostIdx]),
             if (_flash) const ColoredBox(color: Color(0xD9FFFFFF)),
             SafeArea(
               child: Column(children: [
@@ -388,20 +520,28 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
                 key: const Key('done'),
                 style: FilledButton.styleFrom(
                     minimumSize: const Size(0, 46), padding: EdgeInsets.zero, backgroundColor: jahit ? _kPurple : null),
-                onPressed: jahit ? (_pieces.canStitch && !busy ? _stitch : null) : (n == 0 || busy ? null : _done),
-                child: Text(jahit ? 'Jahit (${_pieces.count})' : (n == 0 ? 'Selesai' : 'Selesai ($n)')),
+                onPressed: jahit
+                    ? (_pieces.canStitch && !busy && _retakeIdx == null ? _stitch : null)
+                    : (n == 0 || busy ? null : _done),
+                child: Text(_retakeIdx != null
+                    ? 'Ganti ${_retakeIdx! + 1}…'
+                    : jahit
+                        ? 'Jahit (${_pieces.count})'
+                        : (n == 0 ? 'Selesai' : 'Selesai ($n)')),
               ),
             ),
           ]),
         );
+    // landscape: bilah navigasi / cutout bisa di kanan → panel tidak boleh terpotong
+    final safeControls = land ? SafeArea(left: false, child: controls) : SafeArea(top: false, child: controls);
 
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(children: [
         Positioned.fill(
           child: land
-              ? Row(children: [Expanded(child: viewer), controls])
-              : Column(children: [Expanded(child: viewer), controls]),
+              ? Row(children: [Expanded(child: viewer), ColoredBox(color: AppColors.surface, child: safeControls)])
+              : Column(children: [Expanded(child: viewer), ColoredBox(color: AppColors.surface, child: safeControls)]),
         ),
         if (_info)
           _Sheet(
@@ -429,31 +569,45 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
             body: 'Mencocokkan titik, meluruskan, dan mencari sambungan di ruang kosong.',
             progress: true,
           ),
-        if (_fail != null)
-          _Sheet(
-            title: 'Sambungan kurang yakin',
-            body: 'Potongan ${_fail!.pairA}–${_fail!.pairB}: ${_fail!.reason}',
-            note: 'Ulangi potongan ${_fail!.pairB} dengan tumpang tindih lebih banyak.',
-            actions: [
-              OutlinedButton(
-                onPressed: () => setState(() {
-                  _pieces.removeLast();
-                  _fail = null;
-                }),
-                child: const Text('Ulangi potongan terakhir'),
-              ),
-              OutlinedButton(
-                onPressed: () => setState(() {
-                  _pieces.discardAll();
-                  _fail = null;
-                }),
-                child: const Text('Batalkan halaman'),
-              ),
-            ],
-          ),
+        if (_fail != null) _failSheet(_fail!),
       ]),
     );
   }
+}
+
+class _PieceThumb extends StatelessWidget {
+  const _PieceThumb(
+      {super.key, required this.index, required this.path, required this.bad, required this.selected, required this.onTap});
+  final int index;
+  final String path;
+  final bool bad, selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 60,
+          height: 44,
+          decoration: BoxDecoration(
+            color: bad ? const Color(0xFFFFF1F1) : Colors.white,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(
+                color: selected ? _kPurple : (bad ? AppColors.danger : AppColors.line), width: selected ? 3 : 2),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Stack(fit: StackFit.expand, children: [
+            Image.file(File(path), fit: BoxFit.cover, cacheWidth: 160, errorBuilder: (_, _, _) => const SizedBox()),
+            Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5),
+                decoration: BoxDecoration(color: const Color(0xDDFFFFFF), borderRadius: BorderRadius.circular(5)),
+                child: Text('${index + 1}', style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.text)),
+              ),
+            ),
+          ]),
+        ),
+      );
 }
 
 const _kPurple = Color(0xFF7C3AED);
@@ -531,10 +685,17 @@ class _PiecesBar extends StatelessWidget {
 /// Lembar di tengah layar (penjelasan / menjahit / gagal).
 class _Sheet extends StatelessWidget {
   const _Sheet(
-      {super.key, required this.title, required this.body, this.note, this.actions = const [], this.progress = false});
+      {super.key,
+      required this.title,
+      required this.body,
+      this.note,
+      this.actions = const [],
+      this.progress = false,
+      this.child});
   final String title, body;
   final String? note;
   final List<Widget> actions;
+  final Widget? child;
   final bool progress;
 
   @override
@@ -560,6 +721,7 @@ class _Sheet extends StatelessWidget {
                     const SizedBox(height: 6),
                     Text(note!, style: const TextStyle(fontSize: 13, color: AppColors.muted)),
                   ],
+                  ?child,
                   if (actions.isNotEmpty) ...[
                     const SizedBox(height: 14),
                     Wrap(spacing: 10, runSpacing: 8, alignment: WrapAlignment.end, children: actions),

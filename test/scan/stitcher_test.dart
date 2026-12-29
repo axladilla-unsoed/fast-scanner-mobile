@@ -82,6 +82,7 @@ void main() {
     expect(r.fail, isNotNull);
     expect((r.fail!.pairA, r.fail!.pairB), (2, 3));
     expect(r.fail!.inliers, lessThan(kMinInliers));
+    expect(r.fail!.kind, StitchFailKind.overlap);
   });
 
   test('pieces with a gap (no overlap) fail instead of producing a page', () {
@@ -224,5 +225,17 @@ void main() {
     final src = File('lib/scan/stitcher.dart').readAsStringSync();
     final direct = RegExp(r'\)\.data\b|\b(?!m\b)\w+\.data\b').allMatches(src.replaceAll('matBytes', ''));
     expect(direct.map((m) => m.group(0)).toList(), isEmpty);
+  });
+
+  test('an unreadable piece file fails as unreadable (no crash)', () async {
+    final dir = Directory.systemTemp.createTempSync('fastscan_bad_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final ok = '${dir.path}/a.jpg', bad = '${dir.path}/b.jpg';
+    cv.imwrite(ok, color(cuts[0].$1));
+    File(bad).writeAsStringSync('bukan gambar');
+    final r = await stitchPieces([ok, bad], '${dir.path}/o.jpg');
+    expect(r, isA<StitchFail>());
+    expect((r as StitchFail).kind, StitchFailKind.unreadable);
+    expect(r.pairB, 2);
   });
 }

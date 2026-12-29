@@ -23,6 +23,10 @@ class _IdleSource implements FrameSource {
   @override
   Future<void> setTorch(bool on) async {}
   @override
+  Future<void> pause() async {}
+  @override
+  Future<void> resume() async {}
+  @override
   Future<void> dispose() async {}
 }
 

@@ -49,4 +49,15 @@ void main() {
     final p = PresisiPieces()..add(file('a'));
     expect(() => p.paths.add('x'), throwsUnsupportedError);
   });
+
+  test('replaceAt swaps one piece in place and deletes the old file', () {
+    final a = file('a'), b = file('b'), c = file('c'), n = file('n');
+    final p = PresisiPieces()
+      ..add(a)
+      ..add(b)
+      ..add(c);
+    p.replaceAt(1, n);
+    expect(p.paths, [a, n, c]);
+    expect(File(b).existsSync(), isFalse);
+  });
 }

@@ -31,11 +31,16 @@ class StitchOk extends StitchResult {
   final List<int> inliers;
 }
 
+/// Penyebab kegagalan, untuk pesan yang bisa dipahami pengguna.
+enum StitchFailKind { overlap, shape, memory, unreadable, unknown }
+
 /// [pairA]/[pairB]: nomor potongan (mulai 1) yang sambungannya gagal.
+/// [reason]: detail teknis (hanya ditampilkan di "Detail" & log).
 class StitchFail extends StitchResult {
-  const StitchFail(this.pairA, this.pairB, this.inliers, this.reason);
+  const StitchFail(this.pairA, this.pairB, this.inliers, this.reason, {this.kind = StitchFailKind.unknown});
   final int pairA, pairB, inliers;
   final String reason;
+  final StitchFailKind kind;
 }
 
 /// Homografi 3×3 baris-mayor.
@@ -113,7 +118,10 @@ Registration registerPieces(List<cv.Mat> gray) {
     final (src, dst) = _match(feats[i], feats[i + 1]);
     final (H, n, why) = _homography(src, dst, gray[i].cols, gray[i].rows);
     inliers.add(n);
-    if (H == null) return (homs: null, inliers: inliers, fail: StitchFail(i + 1, i + 2, n, why));
+    if (H == null) {
+      final kind = why.contains('skala') || why.contains('bentuk') ? StitchFailKind.shape : StitchFailKind.overlap;
+      return (homs: null, inliers: inliers, fail: StitchFail(i + 1, i + 2, n, why, kind: kind));
+    }
     pair.add(H);
   }
   final ref = gray.length ~/ 2;
@@ -313,13 +321,33 @@ cv.Mat _belowSeam(cv.Mat upper, cv.Mat lower, cv.Mat ov) {
 /// Jahit berkas potongan [paths] (urutan jepret) → JPEG di [outPath].
 Future<StitchResult> stitchPieces(List<String> paths, String outPath) async {
   // abu-abu untuk pencocokan; warna dibaca ulang satu per satu saat menempel (hemat memori)
-  final gray = [for (final p in paths) cv.imread(p, flags: cv.IMREAD_GRAYSCALE)]; // EXIF diterapkan
+  final sw = Stopwatch()..start();
+  final gray = <cv.Mat>[];
+  for (var i = 0; i < paths.length; i++) {
+    final g = cv.imread(paths[i], flags: cv.IMREAD_GRAYSCALE); // EXIF diterapkan
+    if (g.isEmpty) {
+      return StitchFail(i + 1, i + 1, 0, 'foto potongan ${i + 1} tidak bisa dibaca', kind: StitchFailKind.unreadable);
+    }
+    gray.add(g);
+  }
+  final tRead = sw.elapsedMilliseconds;
   final reg = registerPieces(gray);
-  if (reg.fail != null) return reg.fail!;
+  final tReg = sw.elapsedMilliseconds;
+  if (reg.fail != null) {
+    final f = reg.fail!;
+    // ignore: avoid_print
+    print('FASTSCAN_STITCH_DETAIL fail pair=${f.pairA}-${f.pairB} kind=${f.kind.name} inliers=${reg.inliers} '
+        'reason="${f.reason}" read=${tRead}ms register=${tReg - tRead}ms');
+    return f;
+  }
   final sizes = [for (final g in gray) (g.cols, g.rows)];
   gray.clear();
   final out = _compose(sizes, (i) => cv.imread(paths[i]), reg.homs!);
+  final tComp = sw.elapsedMilliseconds;
   cv.imwrite(outPath, out.image, params: cv.VecI32.fromList([cv.IMWRITE_JPEG_QUALITY, 90]));
+  // ignore: avoid_print
+  print('FASTSCAN_STITCH_DETAIL ok n=${paths.length} size=${out.image.cols}x${out.image.rows} read=${tRead}ms '
+      'register=${tReg - tRead}ms compose=${tComp - tReg}ms write=${sw.elapsedMilliseconds - tComp}ms');
   return StitchOk(outPath, reg.inliers);
 }
 

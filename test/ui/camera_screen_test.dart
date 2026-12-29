@@ -27,7 +27,7 @@ class FakeOrientation implements OrientationLock {
 
 class FakeFrameSource implements FrameSource {
   final ctrl = StreamController<FrameReading>.broadcast();
-  int shots = 0;
+  int shots = 0, pauses = 0, resumes = 0;
   bool torch = false;
   Duration t = Duration.zero;
 
@@ -50,6 +50,10 @@ class FakeFrameSource implements FrameSource {
   Future<String> takePicture() async => '/raw/${shots++}.jpg';
   @override
   Future<void> setTorch(bool on) async => torch = on;
+  @override
+  Future<void> pause() async => pauses++;
+  @override
+  Future<void> resume() async => resumes++;
   @override
   Future<void> dispose() async => ctrl.close();
 }
@@ -297,8 +301,9 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('stitch failure: message, Ulangi potongan terakhir keeps 2, Batalkan halaman clears', (t) async {
-    stitchResult = (_) async => const StitchFail(2, 3, 38, 'hanya 38 titik cocok (butuh ≥60)');
+  testWidgets('stitch failure: Batalkan halaman clears pieces, no page added', (t) async {
+    stitchResult = (_) async =>
+        const StitchFail(2, 3, 38, 'hanya 38 titik cocok (butuh ≥60)', kind: StitchFailKind.overlap);
     addTearDown(() => stitchResult = null);
     await pumpCamera(t, settings: presisi);
     for (var i = 0; i < 3; i++) {
@@ -307,19 +312,11 @@ void main() {
     await t.tap(find.byKey(const Key('done')));
     await t.pump();
     await t.pump();
-    expect(find.text('Sambungan kurang yakin'), findsOneWidget);
-    expect(find.text('Potongan 2–3: hanya 38 titik cocok (butuh ≥60)'), findsOneWidget);
-    await t.tap(find.text('Ulangi potongan terakhir'));
-    await t.pump();
-    expect(find.text('Sambungan kurang yakin'), findsNothing);
-    expect(doneText(t), 'Jahit (2)');
-    await t.tap(find.byKey(const Key('done')));
-    await t.pump();
-    await t.pump();
+    expect(find.text('Ulangi potongan 3'), findsOneWidget);
     await t.tap(find.text('Batalkan halaman'));
     await t.pump();
+    expect(find.text('Potongan belum bisa disambung'), findsNothing);
     expect(doneText(t), 'Selesai');
-    expect(doneEnabled(t), isFalse);
     expect(c.read(scanSessionProvider).pages, isEmpty);
     await t.pumpWidget(const SizedBox());
   });
@@ -349,6 +346,90 @@ void main() {
     await frames(t, 5); // 1 halaman → stopwatch tampil
     expect(find.textContaining('dtk'), findsOneWidget);
     expect(find.text('Presisi'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  // ---------- v4: latar belakang, gagal jahit yang jelas, ganti potongan di tempat ----------
+  testWidgets('app to background releases the camera; back to foreground reopens it and restores landscape', (t) async {
+    await pumpCamera(t, settings: presisi);
+    orient.calls.clear();
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await t.pump();
+    expect(src.pauses, 1);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pump();
+    await t.pump();
+    expect(src.resumes, 1);
+    expect(orient.calls, ['landscape']);
+    await piece(t); // kamera bisa dipakai lagi
+    expect(src.shots, 1);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('stitch fails in the middle: thumbnails, plain message, pick piece, retake replaces in place and re-stitches',
+      (t) async {
+    var calls = 0;
+    stitchResult = (_) async => ++calls == 1
+        ? const StitchFail(3, 4, 46, 'hanya 46 titik cocok (butuh ≥60)', kind: StitchFailKind.overlap)
+        : const StitchOk('/tmp/fastscan_test/s.jpg', [300, 300, 300, 300]);
+    addTearDown(() => stitchResult = null);
+    await pumpCamera(t, settings: presisi);
+    for (var i = 0; i < 5; i++) {
+      await piece(t);
+    }
+    await t.tap(find.byKey(const Key('done')));
+    await t.pump();
+    await t.pump();
+    expect(find.text('Potongan belum bisa disambung'), findsOneWidget);
+    expect(find.textContaining('Potongan 4 tidak nyambung dengan potongan 3'), findsOneWidget);
+    expect(find.textContaining('46'), findsNothing); // angka teknis hanya di Detail
+    for (var i = 0; i < 5; i++) {
+      expect(find.byKey(Key('pieceThumb_$i')), findsOneWidget);
+    }
+    expect(find.text('Ulangi potongan 4'), findsOneWidget);
+    await t.tap(find.byKey(const Key('pieceThumb_2')));
+    await t.pump();
+    expect(find.text('Ulangi potongan 3'), findsOneWidget);
+    await t.tap(find.text('Detail'));
+    await t.pump();
+    expect(find.textContaining('hanya 46 titik cocok'), findsOneWidget);
+    await t.tap(find.text('Ulangi potongan 3'));
+    await t.pump();
+    expect(find.textContaining('Mengganti potongan 3 dari 5'), findsOneWidget);
+    await piece(t); // jepret ulang → ganti di tempat → jahit ulang otomatis
+    await t.pumpAndSettle();
+    expect(stitched, hasLength(2));
+    expect(stitched.last, ['/raw/0.jpg', '/raw/1.jpg', '/raw/5.jpg', '/raw/3.jpg', '/raw/4.jpg']);
+    expect(c.read(scanSessionProvider).pages.single.stitched, isTrue);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('unexpected stitch error shows a human message, not the exception text', (t) async {
+    stitchResult = (_) => Future.error(StateError('Mat assertion failed: !_src.empty()'));
+    addTearDown(() => stitchResult = null);
+    await pumpCamera(t, settings: presisi);
+    await piece(t);
+    await piece(t);
+    await t.tap(find.byKey(const Key('done')));
+    await t.pump();
+    await t.pump();
+    expect(find.text('Terjadi kesalahan tak terduga saat menjahit'), findsOneWidget);
+    expect(find.textContaining('assertion'), findsNothing);
+    expect(find.text('Coba lagi'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('landscape controls stay inside the safe area (no cut-off shutter / Jahit)', (t) async {
+    t.view.physicalSize = const Size(2400, 1080);
+    t.view.devicePixelRatio = 2.75;
+    t.view.padding = const FakeViewPadding(right: 120); // bilah navigasi / cutout di kanan
+    addTearDown(t.view.reset);
+    await pumpCamera(t, settings: presisi);
+    final w = 2400 / 2.75, safeRight = w - 120 / 2.75;
+    expect(t.getRect(find.byKey(const Key('shutter'))).right, lessThanOrEqualTo(safeRight + 0.5));
+    expect(t.getRect(find.byKey(const Key('done'))).right, lessThanOrEqualTo(safeRight + 0.5));
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
   });

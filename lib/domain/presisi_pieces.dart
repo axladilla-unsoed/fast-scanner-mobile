@@ -11,6 +11,13 @@ class PresisiPieces {
 
   void add(String path) => _paths.add(path);
 
+  /// Ganti potongan [i] (berkas lama dihapus) — ulangi potongan di tengah tanpa mengubah urutan.
+  void replaceAt(int i, String path) {
+    final old = _paths[i];
+    _paths[i] = path;
+    if (old != path) _delete(old);
+  }
+
   /// Buang potongan terakhir (berkas dihapus). Null bila kosong.
   String? removeLast() {
     if (_paths.isEmpty) return null;
